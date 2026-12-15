@@ -41,7 +41,8 @@ int CollectFilletSupports(const LayoutOutline *outline, int tip, int direction,
                                  length, distance};
         supports[used++] = support;
 
-        if (outline->smooth[next] == FILLET_SUPPORT_JOIN || !CanExtendFilletSide(outline, next))
+        if (outline->smooth[next] == FILLET_SUPPORT_JOIN ||
+            (!CanExtendFilletSide(outline, next) && FilletTurnAt(outline, next) * signedRadius <= 0))
             break;
         distance += length;
         index = next;
@@ -49,10 +50,9 @@ int CollectFilletSupports(const LayoutOutline *outline, int tip, int direction,
     return used;
 }
 
-/* On a broad arc, chords near the minimum spacing oversample below grid accuracy. */
-double SampledFilletChord(double radius, double minimum)
+double SampledArcStep(double radius, double step, double sweep)
 {
-    return fmax(minimum, 2 * sqrt(radius));
+    return fmax(step, fmin(SampledFilletChord(radius, step), 2 * radius * sin(fabs(sweep) / 2) * 0.999));
 }
 
 int FindSampledFillet(const LayoutOutline *outline, int tip, double radius, double step,
@@ -64,7 +64,6 @@ int FindSampledFillet(const LayoutOutline *outline, int tip, double radius, doub
     int incomingCount = CollectFilletSupports(outline, tip, -1, signedRadius, reach, incoming);
     int outgoingCount = CollectFilletSupports(outline, tip, 1, signedRadius, reach, outgoing);
     double tolerance = step / 2;
-    double chord = SampledFilletChord(radius, step);
     best->cost = HUGE_VAL;
     int i, j;
     for (i = 0; i < incomingCount && incoming[i].distanceFromTip <= best->cost + tolerance; i++)
@@ -88,6 +87,7 @@ int FindSampledFillet(const LayoutOutline *outline, int tip, double radius, doub
                 continue;
 
             double sweep = atan2(cross, OutlineDot(a.direction, b.direction));
+            double chord = SampledArcStep(radius, step, sweep);
             int segments = OutlineArcSegments(radius, sweep, chord, 0);
             if (segments == 0 || fabs(sweep) / segments > 0.85 * ROUNDED_MAX_TURN)
                 continue;
@@ -116,7 +116,7 @@ int StitchSampledFillet(const LayoutOutline *outline, LayoutOutline *output,
 {
     output->count = 0;
     output->twiceArcArea = 0;
-    double chord = SampledFilletChord(radius, step);
+    double chord = SampledArcStep(radius, step, fillet.sweep);
     if (!OutlineAppendArc(output, fillet.center, radius, fillet.startAngle, fillet.sweep, chord, 0, 1))
         return 0;
     output->smooth[0] = FILLET_SUPPORT_JOIN;
@@ -145,26 +145,6 @@ int StitchSampledFillet(const LayoutOutline *outline, LayoutOutline *output,
 
     CloseLayoutOutline(output);
     return output->count >= 3 && RoundedOutlineIsSimple(output);
-}
-
-int HasSampledFilletCorner(const LayoutOutline *outline, double radius, double step)
-{
-    int i;
-    for (i = 0; i < outline->count; i++)
-    {
-        int previous = (i + outline->count - 1) % outline->count;
-        int next = (i + 1) % outline->count;
-        double turn = fabs(FilletTurnAt(outline, i));
-        if (turn <= ROUNDED_MAX_TURN)
-            continue;
-        double trim = radius * tan(turn / 2);
-        if ((CanExtendFilletSide(outline, previous) &&
-             OutlineDistance(outline->points[previous], outline->points[i]) < trim + step) ||
-            (CanExtendFilletSide(outline, next) &&
-             OutlineDistance(outline->points[next], outline->points[i]) < trim + step))
-            return 1;
-    }
-    return 0;
 }
 
 typedef struct
@@ -249,89 +229,66 @@ void SimplifyFilletSamples(LayoutOutline *outline, double tolerance)
 double RoundSampledFilletCorners(const LayoutOutline *source, LayoutOutline *output,
                                  double requested, double minStep, double step)
 {
-    if (!HasSampledFilletCorner(source, requested, step))
-        return 0;
-    LayoutOutline working = {0}, candidate = {0}, probe = {0};
+    LayoutOutline working = {0}, candidate = {0};
     double applied = 0;
     if (!CopyFilletSamples(source, &working))
         goto cleanup;
-    SimplifyFilletSamples(&working, 1.5); /* Internal units, close to one grid diagonal. */
+    SimplifyFilletSamples(&working, 1.5);
     ThinFilletSamples(&working, minStep);
-
-    /* Each successful stitch removes one sharp corner. Newly sampled arcs and
-       their joins are excluded from later searches in the same outline. */
+    double side = RollingOrientation(&working);
+    double clearance = requested - RollingTolerance(requested, step);
     int pass;
-    double smallest = requested;
-    for (pass = 0; pass < source->count; pass++)
+    for (pass = 0; pass <= source->count; pass++)
     {
-        int tip = 0;
-        while (tip < working.count &&
-               (working.smooth[tip] == FILLET_SUPPORT_JOIN ||
-                fabs(FilletTurnAt(&working, tip)) <= ROUNDED_MAX_TURN))
-            tip++;
-        if (tip == working.count)
+        /* Process the sharpest remaining bend first. A small bend is only
+           exempt when a disk actually fits, even on a marked smooth sample. */
+        int tip = -1, i;
+        double largest = 0;
+        for (i = 0; i < working.count; i++)
         {
-            if (pass > 0 && ValidateRoundedOutline(&working, minStep, 0))
+            double turn = FilletTurnAt(&working, i);
+            if (fabs(turn) <= largest || working.smooth[i] == FILLET_SUPPORT_JOIN)
+                continue;
+            if (fabs(turn) <= ROUNDED_MAX_TURN)
+            {
+                if (turn * side <= 0)
+                    continue;
+                DPoint p = working.points[i], c;
+                DPoint a = working.points[(i + working.count - 1) % working.count];
+                double normal = atan2(p.y - a.y, p.x - a.x) + side * M_PI / 2 + turn / 2;
+                if (RollingCenter(&working, p, normal, requested, clearance, &c))
+                    continue;
+            }
+            tip = i;
+            largest = fabs(turn);
+        }
+        if (tip < 0)
+        {
+            if (ValidateRoundedOutline(&working, minStep, 0) && RollingFit(&working, requested, step))
             {
                 FreeLayoutOutline(output);
                 *output = working;
                 working.points = NULL;
                 working.smooth = NULL;
-                applied = smallest;
+                applied = requested;
             }
             break;
         }
-
         FilletSupport *supports = malloc(2 * (size_t)working.count * sizeof(*supports));
         if (supports == NULL)
             break;
-        double radius = requested;
         SampledFillet fillet;
-        int attempt, found = 0;
-        for (attempt = 0; attempt < 16 && radius >= step; attempt++, radius *= 0.8)
-        {
-            if (FindSampledFillet(&working, tip, radius, step, supports,
-                                  supports + working.count, &fillet) &&
-                StitchSampledFillet(&working, &candidate, fillet, radius, step))
-            {
-                found = 1;
-                break;
-            }
-        }
-        if (found && attempt > 0)
-        {
-            /* The coarse search gives a fit and a failed larger radius.
-               Refine between them before accepting a smaller fillet. */
-            double upper = radius / 0.8;
-            int refinement;
-            for (refinement = 0; refinement < 5 && upper - radius > step; refinement++)
-            {
-                double middle = (radius + upper) / 2;
-                if (FindSampledFillet(&working, tip, middle, step, supports,
+        int found = FindSampledFillet(&working, tip, requested, step, supports,
                                       supports + working.count, &fillet) &&
-                    StitchSampledFillet(&working, &probe, fillet, middle, step))
-                {
-                    LayoutOutline previous = candidate;
-                    candidate = probe;
-                    probe = previous;
-                    radius = middle;
-                }
-                else
-                    upper = middle;
-            }
-        }
+                    StitchSampledFillet(&working, &candidate, fillet, requested, step);
         free(supports);
         if (!found)
             break;
-
         LayoutOutline previous = working;
         working = candidate;
         candidate = previous;
-        smallest = fmin(smallest, radius);
     }
-
 cleanup:
-    FreeLayoutOutline(&probe);
     FreeLayoutOutline(&candidate);
     FreeLayoutOutline(&working);
     return applied;

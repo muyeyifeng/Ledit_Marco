@@ -420,17 +420,19 @@ int ExtendSharpFilletSides(LayoutOutline *outline, double step)
     return changed;
 }
 
+#include "Ledit_RollingFillet.h"
+
 int TryRoundedFillets(const LayoutOutline *input, LayoutOutline *output, LayoutFillet *corners,
                       double radius, double minStep, double step)
 {
     int reserveSpan;
     for (reserveSpan = 1; reserveSpan >= 0; reserveSpan--)
     {
-        if (!BuildRoundedOutline(input, output, corners, radius, step, reserveSpan))
+        if (!BuildRoundedOutline(input, output, corners, radius, SampledFilletChord(radius, step), reserveSpan))
             continue;
         CloseLayoutOutline(output);
-        if (ValidateRoundedOutline(output, minStep, 0) ||
-            RefineRoundedOutline(output, radius, minStep, step))
+        if ((ValidateRoundedOutline(output, minStep, 0) ||
+             RefineRoundedOutline(output, radius, minStep, step)) && RollingFit(output, radius, step))
             return 1;
     }
     return 0;
@@ -594,64 +596,33 @@ int RoundFilletContour(LayoutOutline *input, LayoutOutline *output, double radiu
     if (corners == NULL)
         return 0;
 
-    PreserveTessellatedFillets(input, step);
-    int i, attempt, valid = 0;
-    double tryRadius = radius;
-    double smallestCapRadius;
-    if (HasConcaveFilletBoundary(input) && CopyFilletSamples(input, &prepared))
-    {
-        ThinFilletSamples(&prepared, minStep);
-        if (CapNarrowFilletTips(&prepared, radius, step, 1, &smallestCapRadius) &&
-            ValidateRoundedOutline(&prepared, minStep, 0))
-        {
-            FreeLayoutOutline(output);
-            *output = prepared;
-            *appliedRadius = smallestCapRadius;
-            free(corners);
-            return 1;
-        }
-    }
-    for (attempt = 0; attempt < 12 && !valid && CopyFilletSamples(input, &prepared); attempt++, tryRadius *= 0.8)
-    {
-        int merged = MergeCloseFilletCorners(&prepared, tryRadius, step);
-        if (merged)
-            valid = TryRoundedFillets(&prepared, output, corners, tryRadius, minStep, step);
-        else
-            valid = TryRoundedFillets(input, output, corners, tryRadius, minStep, step);
-        if (!valid)
-        {
-            int gentle = 0;
-            for (i = 0; i < prepared.count; i++)
-            {
-                if (!prepared.smooth[i] && fabs(FilletTurnAt(&prepared, i)) <= M_PI / 6)
-                {
-                    prepared.smooth[i] = 1;
-                    gentle = 1;
-                }
-            }
-            int thinned = ThinFilletSamples(&prepared, minStep);
-            int extended = ExtendSharpFilletSides(&prepared, step);
-            if (gentle || thinned || extended)
-                valid = TryRoundedFillets(&prepared, output, corners, tryRadius, minStep, step);
-        }
-        if (!valid && merged)
-            valid = TryRoundedFillets(input, output, corners, tryRadius, minStep, step);
-    }
-
+    int valid = TryRoundedFillets(input, output, corners, radius, minStep, step);
     if (!valid && CopyFilletSamples(input, &prepared))
     {
         ThinFilletSamples(&prepared, minStep);
-        if (CapNarrowFilletTips(&prepared, radius, step, 0, &smallestCapRadius))
-            valid = ValidateRoundedOutline(&prepared, minStep, 0) ||
-                    RefineRoundedOutline(&prepared, radius, minStep, step);
-        if (valid)
-        {
-            FreeLayoutOutline(output);
-            *output = prepared;
-            *appliedRadius = smallestCapRadius;
-            prepared.points = NULL;
-            prepared.smooth = NULL;
-        }
+        MergeCloseFilletCorners(&prepared, radius, step);
+        valid = TryRoundedFillets(&prepared, output, corners, radius, minStep, step);
+    }
+    if (!valid)
+        valid = RoundSampledFilletCorners(input, output, radius, minStep, step) > 0;
+    if (!valid && CopyFilletSamples(input, &prepared))
+    {
+        PreserveTessellatedFillets(&prepared, step);
+        ThinFilletSamples(&prepared, minStep);
+        ExtendSharpFilletSides(&prepared, step);
+        valid = TryRoundedFillets(&prepared, output, corners, radius, minStep, step);
+    }
+    double cap;
+    if (!valid && HasConcaveFilletBoundary(input) && CopyFilletSamples(input, &prepared) &&
+        CapNarrowFilletTips(&prepared, radius, step, 1, &cap) && cap >= radius &&
+        ValidateRoundedOutline(&prepared, minStep, 0) && RollingFit(&prepared, radius, step))
+    {
+        FreeLayoutOutline(output);
+        *output = prepared;
+        prepared.points = NULL;
+        prepared.smooth = NULL;
+        *appliedRadius = cap;
+        valid = 1;
     }
     FreeLayoutOutline(&prepared);
     free(corners);
@@ -927,21 +898,22 @@ RoundedPolygonResult CreateRoundedPolygon(LCell cell, LLayer layer, LObject sour
         if (circle)
         {
             rounded = &input;
-            valid = ValidateRoundedOutline(&input, minStep, 1);
+            /* The source circle has constant curvature; avoid a quadratic
+               scan over its uniformly spaced chords. */
+            valid = radius > 0 && LCircle_GetRadius(source) >= radius &&
+                    ValidateRoundedOutline(&input, minStep, 1);
         }
         else
         {
             *appliedRadius = RoundCircularCrescent(base, &output, radius, minStep, step);
-            if (*appliedRadius == 0)
-                *appliedRadius = RoundSampledFilletCorners(base, &output, radius, minStep, step);
-            valid = *appliedRadius > 0 || RoundFilletContour(base, &output, radius, minStep, step, appliedRadius);
+            valid = *appliedRadius >= radius && RollingFit(&output, radius, step);
+            if (!valid)
+            {
+                *appliedRadius = 0;
+                valid = RoundFilletContour(base, &output, radius, minStep, step, appliedRadius);
+            }
         }
 
-        if (!valid && base == &input && !circle && ValidateRoundedOutline(&input, minStep, 0))
-        {
-            rounded = &input;
-            valid = 1;
-        }
         if (valid && plainPolygon && inputHash == FilletOutlineHash(rounded, 1) &&
             LObject_GetLayer(cell, source) == layer)
             result = RoundSameGeometry;
@@ -996,6 +968,11 @@ void RoundSelectedCorners(void)
 
     double radius = LFile_MicronsToIntU(file, microns);
     double minStep = RoundedMinimumPointSpacing(file);
+    if (radius <= 0)
+    {
+        LDialog_AlertBox("Corner radius is below the design grid resolution.");
+        return;
+    }
     int selectionCount = 0;
     LSelection item;
     for (item = selection; item != NULL; item = LSelection_GetNext(item))
@@ -1077,7 +1054,7 @@ void RoundSelectedCorners(void)
         snprintf(message, sizeof(message),
                  "Rounded polygons created: %d (selected: %d)\n"
                  "Unsupported or unreadable outlines: %d\n"
-                 "No valid fit at 10 nm spacing: %d\n"
+                 "Cannot fit requested radius at 10 nm spacing: %d\n"
                  "L-Edit could not write polygon: %d\n"
                  "Geometry unchanged at requested radius: %d%s",
                  counts[RoundCreated], selectedResults, counts[RoundUnreadable], counts[RoundUnfit],

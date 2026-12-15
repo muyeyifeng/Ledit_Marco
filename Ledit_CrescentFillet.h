@@ -140,18 +140,10 @@ double RoundCircularCrescent(const LayoutOutline *source, LayoutOutline *output,
 
     double separation = OutlineDistance(outer.center, inner.center);
     double limit = (separation + outer.radius - inner.radius) / 2;
-    double radius = fmin(requested, limit);
-    int attempt;
-    for (attempt = 0; attempt < 8 && radius >= step; attempt++, radius -= step / 8)
-    {
-        if (BuildCrescentFillets(output, outer, inner, radius, step))
-        {
-            CloseLayoutOutline(output);
-            if (ValidateRoundedOutline(output, minStep, 0))
-                return radius;
-        }
-    }
-    return 0;
+    if (requested > limit || !BuildCrescentFillets(output, outer, inner, requested, step))
+        return 0;
+    CloseLayoutOutline(output);
+    return ValidateRoundedOutline(output, minStep, 0) ? requested : 0;
 }
 
 #endif
