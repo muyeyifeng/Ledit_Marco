@@ -100,6 +100,78 @@ void checkPeak(DPoint *points, int n, double r, double peak)
     }
 }
 
+/* A U slot with sampled 200 nm shoulders. The 500 nm exterior disk
+   must span the entire chord chain without filling the slot. */
+void checkSlot(void)
+{
+    DPoint p[40] = {{0,0},{8000,0},{8000,6000},{5000,6000}};
+    int n = 4;
+    for (int k = 0; k < 2; k++)
+        for (int j = 0; j <= 12; j++)
+        {
+            DPoint c = {k ? 3200 : 4800, 2200};
+            DPoint q = OutlineArcPoint(c, 200, -(12*k+j)*M_PI/24);
+            p[n++] = OutlinePoint(round(q.x), round(q.y));
+        }
+    p[n++] = OutlinePoint(3000,6000);
+    p[n++] = OutlinePoint(0,6000);
+    double step = 10 + sqrt(2.0);
+    for (int k = 0; k < 4; k++)
+    {
+        LayoutOutline input = {0}, output = {0};
+        for (int i = 0; i < n; i++)
+            assert(OutlineAppend(&input, p[(n + 7*k + (k%2 ? -i : i)) % n]));
+        assert(RoundMixedFillet(&input, &output, 500, 10, step));
+        assert(RollingFitSide(&output, 500, step, 0));
+        int left = 0, right = 0;
+        for (int i = 0; i < output.count; i++)
+        {
+            DPoint q = output.points[i];
+            if (q.y >= 2000 && q.y <= 2500 && q.x >= 3000 && q.x <= 5000)
+            {
+                double cx = q.x < 4000 ? 3500 : 4500;
+                assert(fabs(hypot(q.x-cx, q.y-2500) - 500) < 0.8);
+                if (cx == 3500) left++; else right++;
+            }
+        }
+        assert(left > 25 && right > 25);
+        FreeLayoutOutline(&input);
+        FreeLayoutOutline(&output);
+    }
+    check(p, n, 500, 1);
+    /* A deep straight channel must not be silently erased or accepted
+       when the outside disk touches both walls. */
+    DPoint narrow[] = {{0,0},{8000,0},{8000,6000},{4500,6000},
+                       {4500,2000},{3500,2000},{3500,6000},{0,6000}};
+    check(narrow, 8, 500, 0);
+    narrow[3].x = narrow[4].x = 4300;
+    check(narrow, 8, 500, 0);
+    /* Isolate the previously invisible error: only the recess is sharp. */
+    LayoutOutline recess = {0}, partial = {0};
+    LayoutFillet corners[5];
+    DPoint v[] = {{0,0},{5000,0},{5000,5000},{2500,4700},{0,5000}};
+    for (int i = 0; i < 5; i++)
+        assert(OutlineAppend(&recess, v[i]));
+    recess.smooth[3] = 1;
+    assert(BuildRoundedOutline(&recess, &partial, corners, 500, SampledFilletChord(500, step), 1));
+    assert(ValidateRoundedOutline(&partial, 10, 0));
+    assert(RollingFitSide(&partial, 500, step, 1));
+    assert(!RollingFitSide(&partial, 500, step, 0));
+    LayoutOutline repaired = {0};
+    double applied = 0;
+    assert(RoundFilletContour(&partial, &repaired, 500, 10, step, &applied));
+    assert(RollingFit(&repaired, 500, step));
+    recess.points[3].y = 4000;
+    assert(BuildRoundedOutline(&recess, &partial, corners, 500, step, 1));
+    assert(ValidateRoundedOutline(&partial, 10, 0));
+    assert(!RollingFit(&partial, 500, step));
+    assert(RoundFilletContour(&partial, &repaired, 500, 10, step, &applied));
+    assert(RollingFit(&repaired, 500, step));
+    FreeLayoutOutline(&recess);
+    FreeLayoutOutline(&partial);
+    FreeLayoutOutline(&repaired);
+}
+
 void replay(void)
 {
     double r, spacing, step, x, y, applied = 0;
@@ -133,6 +205,7 @@ int main(int argc, char **argv)
 {
     if (argc > 1)
         replay();
+    checkSlot();
     /* A shallow cut across two sampled shoulders. A 4 um disk needs to
        bridge many chords of the existing 3.7 um arcs on both sides. */
     DPoint cut[200];
@@ -231,7 +304,7 @@ int main(int argc, char **argv)
     for (int i = 0; i < 8; i++)
         assert(OutlineAppend(&passage, ledge[i]));
     assert(!RollingSpan(&passage, 0, OutlinePoint(1000,0), OutlinePoint(9000,0),
-                        OutlinePoint(1000,1000), OutlinePoint(9000,1000), M_PI/2, 1000, 998, 0));
+                        OutlinePoint(1000,1000), OutlinePoint(9000,1000), M_PI/2, 1000, 998, 1, 0));
     FreeLayoutOutline(&passage);
     LayoutOutline disk = {0};
     assert(OutlineAppendArc(&disk, OutlinePoint(0,0), 500, 0, 2*M_PI, step, 0, 1));

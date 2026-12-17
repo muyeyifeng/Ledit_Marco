@@ -269,12 +269,11 @@ double RoundSampledFilletCorners(const LayoutOutline *source, LayoutOutline *out
                 continue;
             if (fabs(turn) <= ROUNDED_MAX_TURN)
             {
-                if (turn * side <= 0)
-                    continue;
+                int interior = turn * side > 0;
                 DPoint p = working.points[i], c;
                 DPoint a = working.points[(i + working.count - 1) % working.count];
-                double normal = atan2(p.y - a.y, p.x - a.x) + side * M_PI / 2 + turn / 2;
-                if (RollingCenter(&working, p, normal, requested, clearance, &c))
+                double normal = atan2(p.y - a.y, p.x - a.x) + (interior ? side : -side) * M_PI / 2 + turn / 2;
+                if (RollingCenter(&working, p, normal, requested, clearance, interior, &c))
                     continue;
             }
             tip = i;

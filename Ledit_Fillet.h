@@ -915,6 +915,102 @@ cleanup:
     return valid;
 }
 
+/* The sign of the turn selects the side of the supporting lines. This
+   puts the disk inside a convex bend and outside a recess in either winding. */
+int RollingJoin(const LayoutOutline *input, int first, int last, double turn,
+                double radius, SampledFillet *join)
+{
+    DPoint a = input->points[first], b = input->points[last];
+    DPoint u = OutlineSubtract(input->points[(first + 1) % input->count], a);
+    DPoint v = OutlineSubtract(input->points[(last + 1) % input->count], b);
+    double lu = hypot(u.x, u.y), lv = hypot(v.x, v.y);
+    if (lu <= 0 || lv <= 0 || fabs(turn) >= M_PI - 1e-9)
+        return 0;
+    u = OutlinePoint(u.x / lu, u.y / lu);
+    v = OutlinePoint(v.x / lv, v.y / lv);
+    double cross = OutlineCross(u, v), r = turn > 0 ? radius : -radius;
+    if (fabs(cross) < 1e-9 || cross * turn <= 0)
+        return 0;
+    DPoint gap = OutlinePoint(b.x - a.x - r * (v.y - u.y), b.y - a.y + r * (v.x - u.x));
+    double t = OutlineCross(gap, v) / cross;
+    join->incomingEdge = first;
+    join->outgoingEdge = last;
+    join->center = OutlinePoint(a.x + t * u.x - r * u.y, a.y + t * u.y + r * u.x);
+    join->startAngle = atan2(-r * u.x, r * u.y);
+    join->sweep = turn;
+    return 1;
+}
+
+/* Signed distance between consecutive tangent points on their common edge. */
+double RollingJoinGap(const LayoutOutline *input, SampledFillet a, SampledFillet b)
+{
+    int i = a.outgoingEdge;
+    DPoint edge = OutlineSubtract(input->points[(i + 1) % input->count], input->points[i]);
+    return OutlineDot(OutlineSubtract(b.center, a.center), edge) / hypot(edge.x, edge.y);
+}
+
+/* Build each monotone turn chain's offset envelope in boundary order.
+   When adjacent centers run backwards, the intermediate support cannot
+   touch the rolling disk. Pop it and intersect the surviving offsets.
+   Never merge across an inflection or bridge the mouth of a recess. */
+int RoundMixedFillet(const LayoutOutline *input, LayoutOutline *output,
+                     double radius, double minStep, double step)
+{
+    int i, n = input->count, start = -1, count = 0, valid = 0;
+    for (i = 0; i < n; i++)
+        if (FilletTurnAt(input, i) > 0 && FilletTurnAt(input, (i + n - 1) % n) < 0)
+        {
+            start = i;
+            break;
+        }
+    if (start < 0)
+        return 0;
+    SampledFillet *joins = calloc(n, sizeof(*joins));
+    if (!joins)
+        return 0;
+    for (i = 0; i < n; i++)
+    {
+        int last = (start + i) % n, first = (last + n - 1) % n;
+        double turn = FilletTurnAt(input, last);
+        for (;;)
+        {
+            if (!RollingJoin(input, first, last, turn, radius, &joins[count]))
+                goto cleanup;
+            if (!count || joins[count - 1].sweep * turn < 0 ||
+                RollingJoinGap(input, joins[count - 1], joins[count]) > 1e-7)
+                break;
+            count--;
+            first = joins[count].incomingEdge;
+            turn += joins[count].sweep;
+        }
+        count++;
+    }
+    output->count = 0;
+    output->twiceArcArea = 0;
+    for (i = 0; i < count; i++)
+    {
+        SampledFillet a = joins[i], b = joins[(i + 1) % count];
+        if (RollingJoinGap(input, a, b) < -1e-7)
+            goto cleanup;
+        double chord = SampledArcStep(radius, step, a.sweep);
+        if (OutlineArcSegments(radius, a.sweep, chord, 0) == 0)
+        {
+            if (!OutlineAppend(output, OutlineArcPoint(a.center, radius, a.startAngle + a.sweep / 2)))
+                goto cleanup;
+        }
+        else if (!OutlineAppendArc(output, a.center, radius, a.startAngle, a.sweep, chord, 0, 1))
+            goto cleanup;
+    }
+    CloseLayoutOutline(output);
+    output->twiceArcArea = 0;
+    ThinFilletSamples(output, step);
+    valid = ValidateRoundedOutline(output, minStep, 0) &&
+            RollingOrientation(input) == RollingOrientation(output) && RollingFit(output, radius, step);
+cleanup:
+    free(joins);
+    return valid;
+}
+
 int RoundFilletContour(const LayoutOutline *source, LayoutOutline *output, double radius,
                        double minStep, double step, double *appliedRadius)
 {
@@ -924,12 +1020,15 @@ int RoundFilletContour(const LayoutOutline *source, LayoutOutline *output, doubl
         return 0;
     const LayoutOutline *input = PrepareFilletContour(source, &clean) ? &clean : source;
 
-    int valid = TryRoundedFillets(input, output, corners, radius, minStep, step);
+    int valid = input == &clean && RoundMixedFillet(input, output, radius, minStep, step);
+    if (!valid)
+        valid = TryRoundedFillets(input, output, corners, radius, minStep, step);
     if (!valid && input == &clean)
         valid = RoundConvexFillet(input, output, radius, minStep, step);
     if (!valid && CopyFilletSamples(input, &prepared) &&
         FitFilletTransitions(&prepared, radius, SampledFilletChord(radius, step)))
-        valid = TryRoundedFillets(&prepared, output, corners, radius, minStep, step);
+        valid = RoundMixedFillet(&prepared, output, radius, minStep, step) ||
+                TryRoundedFillets(&prepared, output, corners, radius, minStep, step);
     if (!valid && CopyFilletSamples(input, &prepared))
     {
         ThinFilletSamples(&prepared, minStep);

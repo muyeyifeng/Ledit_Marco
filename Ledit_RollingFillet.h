@@ -59,7 +59,7 @@ int RollingSingleContact(const LayoutOutline *outline, int edge, DPoint center,
    |p + r*u - q| < clearance. Move to the nearer end, retaining the
    bounds imposed by earlier blockers. Always test whole segments. */
 int RollingCenter(const LayoutOutline *outline, DPoint p, double normal,
-                  double radius, double clearance, DPoint *center)
+                  double radius, double clearance, int interior, DPoint *center)
 {
     double low = -M_PI / 2, high = M_PI / 2, angle = 0;
     int attempt, i;
@@ -91,7 +91,7 @@ int RollingCenter(const LayoutOutline *outline, DPoint p, double normal,
         if (!blocked)
         {
             *center = c;
-            return inside;
+            return inside == interior;
         }
         DPoint v = OutlineSubtract(blocker, p);
         double d = hypot(v.x, v.y);
@@ -116,7 +116,7 @@ int RollingCenter(const LayoutOutline *outline, DPoint p, double normal,
    minima are obstacle vertices against the center path, or crossings.
    Split at a reflex bend if the center must follow a curved path. */
 int RollingSpan(const LayoutOutline *outline, int edge, DPoint a, DPoint b, DPoint ca, DPoint cb,
-                double normal, double radius, double clearance, int depth)
+                double normal, double radius, double clearance, int interior, int depth)
 {
     int i;
     double travel = OutlineDistance(ca, cb);
@@ -143,10 +143,10 @@ int RollingSpan(const LayoutOutline *outline, int edge, DPoint a, DPoint b, DPoi
             continue;
         }
         DPoint mid = OutlinePoint((a.x + b.x) / 2, (a.y + b.y) / 2), cm;
-        return depth < 12 && RollingCenter(outline, mid, normal, radius, clearance, &cm) &&
+        return depth < 12 && RollingCenter(outline, mid, normal, radius, clearance, interior, &cm) &&
                RollingSingleContact(outline, edge, cm, radius, clearance) &&
-               RollingSpan(outline, edge, a, mid, ca, cm, normal, radius, clearance, depth + 1) &&
-               RollingSpan(outline, edge, mid, b, cm, cb, normal, radius, clearance, depth + 1);
+               RollingSpan(outline, edge, a, mid, ca, cm, normal, radius, clearance, interior, depth + 1) &&
+               RollingSpan(outline, edge, mid, b, cm, cb, normal, radius, clearance, interior, depth + 1);
     }
     /* Parallel faces can have a second contact only in the interior of
        a straight span, even when both ends meet valid semicircular caps. */
@@ -164,11 +164,11 @@ double RollingOrientation(const LayoutOutline *outline)
     return area > 0 ? 1 : -1;
 }
 
-int RollingFit(const LayoutOutline *outline, double radius, double step)
+int RollingFitSide(const LayoutOutline *outline, double radius, double step, int interior)
 {
     if (outline->count < 3 || radius <= 0)
         return 0;
-    double side = RollingOrientation(outline);
+    double side = RollingOrientation(outline) * (interior ? 1 : -1);
     double clearance = radius - RollingTolerance(radius, step);
     DPoint first = {0}, previous = {0}, center;
     int i;
@@ -181,17 +181,25 @@ int RollingFit(const LayoutOutline *outline, double radius, double step)
         if (i == outline->count)
             center = first;
         else if (!RollingCenter(outline, b, normal + FilletTurnAt(outline, index) / 2,
-                                radius, clearance, &center))
+                                radius, clearance, interior, &center))
             return 0;
         if (i < outline->count && !RollingSingleContact(outline, index, center, radius, clearance))
             return 0;
         if (i == 0)
             first = center;
-        else if (!RollingSpan(outline, i - 1, a, b, previous, center, normal, radius, clearance, 0))
+        else if (!RollingSpan(outline, i - 1, a, b, previous, center, normal, radius, clearance, interior, 0))
             return 0;
         previous = center;
     }
     return 1;
+}
+
+/* Check the complement as well: an interior disk alone cannot detect
+   an unrounded recess or a second contact across a slot. */
+int RollingFit(const LayoutOutline *outline, double radius, double step)
+{
+    return RollingFitSide(outline, radius, step, 1) &&
+           RollingFitSide(outline, radius, step, 0);
 }
 
 #endif
