@@ -134,12 +134,13 @@ Thank you for choosing our Tanner L-Edit Macro Scripts. We hope they enhance you
 
 ### 合并菜单与 Cell 工具
 
-默认 22 个入口。使用 `Scale_Selection_func` 按各自源层缩放或指定统一图层，`Inspect_Layout_func` 定位最小图形和微小折角，`Cell_Hierarchy_func` 查询父 Cell 或预览层级编号。实例可参与对齐、缩放、直线阵列和径向复制，单个实例还可旋转和镜像。蜂窝与同心环填充可选择种子圆和 Instance，按嵌套实例中实际的多边形和矩形轮廓筛选圆心，保留原 Cell 层级。详见[操作手册](HANDBOOK.md)。原快捷键需要旧命令名时，可在 `Ledit_MacroUndo.h` 将 `LEDIT_LEGACY_MENU` 设为 1。
+默认 23 个入口。使用 `Scale_Selection_func` 按各自源层缩放或指定统一图层，`Inspect_Layout_func` 定位最小图形和微小折角，`Cell_Hierarchy_func` 查询父 Cell 或预览层级编号。实例可参与对齐、缩放、直线阵列和径向复制，单个实例还可旋转和镜像。蜂窝与同心环填充可选择种子圆和 Instance，按嵌套实例中实际的多边形和矩形轮廓筛选圆心，保留原 Cell 层级。详见[操作手册](HANDBOOK.md)。原快捷键需要旧命令名时，可在 `Ledit_MacroUndo.h` 将 `LEDIT_LEGACY_MENU` 设为 1。
 
 ### 图形转换与圆角宏
 
 在 L-Edit 的 UPI Macro Files 设置中更新宏文件路径。圆角功能使用当前工作目录中的 Ledit_ShapeConversionMacros.c。请将 ldata.h 和 Ledit_*.h 辅助头文件与脚本放在同一目录。新版圆角窗口标题为 **Round corners - select result, report crescent radius (10 nm)**。
 
+- **Export_Polygon_Points_func** 将选中多边形的原始点、曲边、坐标单位和圆角计算轮廓导出到 `%TEMP%\LeditPolygon_*.txt`，可附上失败时的圆角半径。
 - **Round_Selected_Corners_func** 支持处理矩形、多边形、圆、线宽路径（Wire）、扇形和环形扇区。它保留原图形，并在目标图层新建多边形。输出会按设计坐标网格检查，闭合边在内的相邻顶点间距至少为 10 nm。新结果会保存圆角前的轮廓，再运行时可按不同半径重新计算。旧结果若保留了圆弧两侧的直线切边，宏会尝试恢复尖角。宏按输入半径检查内切圆能否沿外轮廓滚动，发现残留凸角时会尝试跨过短边重新寻找切点。检查允许网格取整及圆弧离散误差，将同一段圆弧上的连续接触视作一次接触。无法满足请求半径时会跳过该图形。执行后会选中新生成的多边形。整圆环等带孔形状，以及无法满足点距和圆滑度的轮廓，会跳过并提示。
 - **Approximate_Circle_func** 可选择等面积圆、内切圆或外切圆，保留原图形。兼容菜单中保留旧的 Sample 别名。
 - **Conversion_To_Rounded_Hexagon_func** 在标题中显示自动圆角半径。输入 -1 时按每个圆的半径除以 3.7 计算，也可以输入明确的圆角半径（微米）。

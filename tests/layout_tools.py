@@ -21,9 +21,9 @@ with tempfile.TemporaryDirectory() as tmp:
             for label, func in re.findall(r'LMacro_Register\("([^"]+)", "([^"]+)"\);', body):
                 assert label not in commands and (f"void {func}(" in body or
                        f"DEFINE_UNDOABLE_MACRO({func}," in body or func in
-                       ("CellHierarchyTools", "FindSmallShapes", "FindSmallCorners")), (label, func)
+                       ("CellHierarchyTools", "FindSmallShapes", "FindSmallCorners", "ExportPolygonPoints")), (label, func)
                 commands.append(label)
-        assert len(commands) == (36 if legacy else 22), commands
+        assert len(commands) == (37 if legacy else 23), commands
         subprocess.run(["cl", "/nologo", "/std:c11", "/wd4819", "/Zs",
                         f"/DLEDIT_LEGACY_MENU={legacy}", "/I", str(root), *modules],
                        cwd=tmp, check=True)

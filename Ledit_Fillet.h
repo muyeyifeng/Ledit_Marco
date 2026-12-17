@@ -1116,6 +1116,20 @@ typedef enum
     RoundResultCount
 } RoundedPolygonResult;
 
+/* Both geometry creation and the read-only coordinate dump must resolve
+   the same stored/legacy contour, including the legacy retry on raw input. */
+static LayoutOutline *ResolveFilletInput(LObject source, LayoutOutline *input,
+                                         LayoutOutline *recovered, unsigned int hash,
+                                         double step, int *inferred)
+{
+    *inferred = 0;
+    if (ReadFilletSource(source, input, hash, recovered))
+        return recovered;
+    recovered->count = 0;
+    *inferred = InferLegacyFilletSource(input, recovered, step);
+    return *inferred ? recovered : input;
+}
+
 RoundedPolygonResult CreateRoundedPolygon(LCell cell, LLayer layer, LObject source,
                                           double radius, double minStep,
                                           LObject *createdObject, double *appliedRadius)
@@ -1142,17 +1156,7 @@ RoundedPolygonResult CreateRoundedPolygon(LCell cell, LLayer layer, LObject sour
         const LayoutOutline *rounded = &output;
         LayoutOutline *base = &input;
         if (plainPolygon)
-        {
-            int recovered = ReadFilletSource(source, &input, inputHash, &sourceContour);
-            if (!recovered)
-            {
-                sourceContour.count = 0;
-                inferred = InferLegacyFilletSource(&input, &sourceContour, step);
-                recovered = inferred;
-            }
-            if (recovered)
-                base = &sourceContour;
-        }
+            base = ResolveFilletInput(source, &input, &sourceContour, inputHash, step, &inferred);
 
         if (circle)
         {

@@ -27,6 +27,7 @@ module ShapeConversionMacros
 #include "Ledit_Outline.h"
 #include "Ledit_CircleFit.h"
 #include "Ledit_Fillet.h"
+#include "Ledit_PolygonExport.h"
 
     enum CircleMode { EqualAreaCircle, InscribedCircle, EnclosingCircle };
 
@@ -325,6 +326,7 @@ module ShapeConversionMacros
 #endif
         LMacro_Register("Conversion_To_Polygon_func", "UndoableConvertCirclesToRegularPolygons");
         LMacro_Register("Conversion_To_Rounded_Hexagon_func", "UndoableConvertCirclesToRoundedHexagons");
+        LMacro_Register("Export_Polygon_Points_func", "ExportPolygonPoints");
         LMacro_Register("Round_Selected_Corners_func", "UndoableRoundSelectedCorners");
     }
 } /* End of ShapeConversionMacros. */
