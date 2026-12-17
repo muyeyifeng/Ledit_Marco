@@ -26,27 +26,17 @@ module ContourMacros
 #include "Ledit_OutputLayer.h"
 #include "Ledit_Outline.h"
 #include "Ledit_ArbitraryCircleContour.h"
-    bool ReadCircleCenters(LObject * objects, int objectNum, LPoint *centerPoints);
     double CalculatePolarAngle(LPoint p1, LPoint p2);
     int CreateCircleTangentRings(LLayer outputLayer, LObject object1, LObject object2, long radius, LObject **torus);
     int CreateWireTangentRings(LLayer outputLayer, LObject object1, LObject object2, long radius, LObject **torus);
-    int FindEquidistantPoints(LPoint A, LPoint B, long L, LPoint *results);
-    int SampleRoundedHexagonArc(LPoint center, LCoord R, double start_angle_deg, double end_angle_deg, LPoint **result, long RoundRadius);
     double DistanceBetweenPoints(LPoint point1, LPoint point2);
     double CalculateVectorAngleCosine(LPoint point1, LPoint point2);
-    double CalculateBearingDegrees(LPoint P1, LPoint P2);
-    int SampleCircularArc(long center_x, long center_y, long radius, double start_angle_deg, double end_angle_deg, LPoint **result);
-    LPoint CalculateMeanPoint(LPoint * points, int n);
-    double CalculateShortArcSweep(double start_angle, double end_angle);
     void DrawTangentRing();
-    void CreateCircularContour(LLayer outputLayer, LObject * orderedObjects, int orderedObjectNum, long innerDistance, long outerDistance, long referenceRadius, long minDistance, LPoint shapeCenter, LPoint *helperCenters);
-    void CreateRoundedHexagonContour(LLayer outputLayer, LObject * orderedObjects, int orderedObjectNum, long innerDistance, long outerDistance, long referenceRadius, long minDistance, LPoint shapeCenter, long RoundRadius, LPoint *helperCenters);
+    void CreateRegularContour(LLayer outputLayer, LObject * orderedObjects, int orderedObjectNum, long innerDistance, long outerDistance, long referenceRadius, long minDistance, long RoundRadius, LPoint *helperCenters);
     void CalculateLineCoefficients(LPoint p1, LPoint p2, double **abc);
     bool FindNextBoundaryCircle(LObject * orderedObjects, int orderedObjectNum, LObject *objects, int objectNum, double search_max_radius, double search_min_radius);
     int CountSelectedObjects(LSelection selection);
-    double NormalizeAngleDegrees(double angle);
-    void OrderCirclesAndDrawContour(LLayer outputLayer, LObject * objects, int objectNum, long innerDistance, long outerDistance, long referenceRadius, LPoint *helperCenters);
-    void OrderCirclesAndDrawRoundedHexagonContour(LLayer outputLayer, LObject * objects, int objectNum, long innerDistance, long outerDistance, long referenceRadius, long RoundRadius, LPoint *helperCenters);
+    void OrderRegularBoundary(LLayer outputLayer, LObject * objects, int objectNum, long innerDistance, long outerDistance, long referenceRadius, long RoundRadius, LPoint *helperCenters);
     void SelectBoundaryCirclesByNeighborCount(LSelection selection, long search_radius);
     void SelectBoundaryCircles();
     void RegisterContourMacros(void);
@@ -535,181 +525,6 @@ module ContourMacros
         return false;
     }
 
-    LPoint CalculateMeanPoint(LPoint * points, int n)
-    {
-        // Find the bottom and leftmost point as the pole
-        long xSum = 0, ySum = 0;
-        int i;
-        for (i = 0; i < n; i++)
-        {
-            xSum += points[i].x;
-            ySum += points[i].y;
-        }
-
-        // Return centroid coordinates
-        LPoint centroid = LPoint_Set((long)(xSum / n), (long)(ySum / n));
-        return centroid;
-    }
-
-    void OrderCirclesAndDrawContour(LLayer outputLayer, LObject * objects, int objectNum, long innerDistance, long outerDistance, long referenceRadius, LPoint *helperCenters)
-    {
-
-        // put the left bottom circle to the first
-        int i;
-        for (i = 1; i < objectNum; i++)
-        {
-            LPoint center1 = LCircle_GetCenter(objects[0]);
-            LPoint center2 = LCircle_GetCenter(objects[i]);
-            if (center1.x > center2.x || (center1.x == center2.x && center1.y > center2.y))
-            {
-                LObject temp = objects[0];
-                objects[0] = objects[i];
-                objects[i] = temp;
-            }
-        }
-        // get the minimun circle distance
-        double minDistance = WORLD_MAX;
-        for (i = 1; i < objectNum; i++)
-        {
-            LPoint center1 = LCircle_GetCenter(objects[0]);
-            LPoint center2 = LCircle_GetCenter(objects[i]);
-            double distance = DistanceBetweenPoints(center1, center2);
-            if (distance < minDistance)
-            {
-                minDistance = distance;
-            }
-        }
-
-        double search_max_radius = minDistance + 100;
-        double search_min_radius = minDistance - 100;
-
-        //  create a new array to store the ordered circles
-        LObject *orderedObjects = (LObject *)malloc(objectNum * sizeof(LObject));
-        orderedObjects[0] = objects[0];
-        int orderedObjectNum = 1;
-        bool findSatus = FindNextBoundaryCircle(orderedObjects, orderedObjectNum, objects, objectNum, search_max_radius, search_min_radius);
-        if (findSatus)
-        {
-            LDialog_MsgBox("Order Success");
-        }
-        else
-        {
-            LDialog_MsgBox("Order Fail");
-            return;
-        }
-        // calcu
-        LPoint *centerPoints;
-        centerPoints = (LPoint *)malloc((objectNum) * sizeof(LPoint));
-        ReadCircleCenters(objects, objectNum, centerPoints);
-        LPoint center;
-        center = CalculateMeanPoint(centerPoints, objectNum);
-
-        CreateCircularContour(outputLayer, orderedObjects, objectNum, innerDistance, outerDistance, referenceRadius, (long)minDistance, center, helperCenters);
-
-        // test: change the size of the selected objects by order
-        // LCell Cell_Now = LCell_GetVisible();
-        // for(i = 0; i < objectNum; i++)
-        // {
-        //     LObject object = orderedObjects[i];
-        //     LPoint center = LCircle_GetCenter(object);
-        //     long radius = LCircle_GetRadius(object);
-        //     radius = radius + 1000*i;
-        //     LCircle_Set(Cell_Now, object, center, radius);
-        // }
-    }
-
-    int FindEquidistantPoints(LPoint A, LPoint B, long L, LPoint *results)
-    {
-        if (L < 0)
-        {
-            return 0;
-        }
-
-        double dx = B.x - A.x;
-        double dy = B.y - A.y;
-
-        double d_AB_sq = dx * dx + dy * dy;
-
-        // Coincident endpoints do not define a unique bisector.
-        if (d_AB_sq < 1e-9)
-        {
-            return 0;
-        }
-
-        double d_AB = sqrt(d_AB_sq);
-
-        // The radius must reach the midpoint of the chord.
-        if (L * L < d_AB_sq / 4.0 - 1e-9)
-        {             // L^2 < (AB/2)^2 => L < AB/2
-            return 0;
-        }
-
-        LPoint M;
-        M.x = (A.x + B.x) / 2.0;
-        M.y = (A.y + B.y) / 2.0;
-
-        // Find the displacement along the perpendicular bisector.
-        double d_M_sq = L * L - d_AB_sq / 4.0;
-        double d_M = sqrt(d_M_sq);
-
-        double unit_perp_x1 = -dy / d_AB;
-        double unit_perp_y1 = dx / d_AB;
-
-        double unit_perp_x2 = dy / d_AB;
-        double unit_perp_y2 = -dx / d_AB;
-
-        results[0].x = (long)(M.x + d_M * unit_perp_x1);
-        results[0].y = (long)(M.y + d_M * unit_perp_y1);
-
-        results[1].x = (long)(M.x + d_M * unit_perp_x2);
-        results[1].y = (long)(M.y + d_M * unit_perp_y2);
-
-        // When the displacement is zero, both solutions coincide at the midpoint.
-        if (d_M < 1e-9)
-        {
-            return 1;
-        }
-        return 2;
-    }
-
-    bool ReadCircleCenters(LObject * objects, int objectNum, LPoint *centerPoints)
-    {
-        int i;
-        for (i = 0; i < objectNum; i++)
-        {
-            LObject object1 = objects[i];
-            if (LObject_GetShape(object1) != 1)
-            {
-                return false;
-            }
-            LPoint center = LCircle_GetCenter(object1);
-            centerPoints[i] = center;
-        }
-        return true;
-    }
-
-    double CalculateBearingDegrees(LPoint P1, LPoint P2)
-    {
-        double vec_x = P2.x - P1.x;
-        double vec_y = P2.y - P1.y;
-
-        // atan2(y, x)
-        double angle_rad = atan2(vec_y, vec_x);
-
-        double angle_degrees = angle_rad * 180.0 / M_PI;
-
-        return angle_degrees;
-    }
-
-    double NormalizeAngleDegrees(double angle)
-    {
-        while (angle <= -180.0)
-            angle += 360.0;
-        while (angle > 180.0)
-            angle -= 360.0;
-        return angle;
-    }
-
     LLayer CreateBoundaryHelperLayer(LFile file)
     {
         LLayer last = NULL, layer;
@@ -732,7 +547,7 @@ module ContourMacros
 
     void PublishBoundaryHelpers(LCell cell, const LPoint *centers, int count, LCoord radius)
     {
-        if (count == 0)
+        if (centers == NULL || count == 0)
             return;
         LLayer layer = CreateBoundaryHelperLayer(LCell_GetFile(cell));
         if (layer == NULL)
@@ -750,193 +565,6 @@ module ContourMacros
                 return;
             }
         }
-    }
-
-    /* Join sampled circular pieces in boundary order to produce one polygon. */
-    void CreateCircularContour(LLayer outputLayer, LObject * orderedObjects, int orderedObjectNum, long innerDistance, long outerDistance, long referenceRadius, long minDistance, LPoint shapeCenter, LPoint *helperCenters)
-    {
-        LCell Cell_Now = LCell_GetVisible();
-        double startAngle = -135; // start from left bottom circle
-        double angle1, angle2;
-        int i, j, helperCount = 0;
-        int currentSize = 0;
-        int capacity = 1000;
-        LPoint *totalPolygon = (LPoint *)malloc(capacity * sizeof(LPoint));
-        if (totalPolygon == NULL)
-        {
-            LDialog_AlertBox("Could not allocate the boundary polygon.");
-            return;
-        }
-        for (i = 0; i < orderedObjectNum; i++)
-        {
-            LPoint circle1 = LCircle_GetCenter(orderedObjects[i % orderedObjectNum]);
-            long radius1 = LCircle_GetRadius(orderedObjects[i % orderedObjectNum]);
-            LPoint circle2 = LCircle_GetCenter(orderedObjects[(i + 1) % orderedObjectNum]);
-            long radius2 = LCircle_GetRadius(orderedObjects[(i + 1) % orderedObjectNum]);
-            long L = innerDistance + outerDistance + referenceRadius * 2;
-            LPoint results1[2];
-            int resultNum = FindEquidistantPoints(circle1, circle2, L, results1);
-            LPoint result1;
-            if (resultNum == 0)
-                continue;
-            if (resultNum == 1)
-                result1 = results1[0];
-            if (resultNum == 2)
-            {
-                result1 = DistanceBetweenPoints(shapeCenter, results1[0]) > DistanceBetweenPoints(shapeCenter, results1[1]) ? results1[0] : results1[1];
-            }
-
-            LPoint circle3 = LCircle_GetCenter(orderedObjects[(i + 2) % orderedObjectNum]);
-            long radius3 = LCircle_GetRadius(orderedObjects[(i + 2) % orderedObjectNum]);
-            LPoint results2[2];
-            resultNum = FindEquidistantPoints(circle2, circle3, L, results2);
-            LPoint result2;
-            if (resultNum == 0)
-                continue;
-            if (resultNum == 1)
-                result2 = results2[0];
-            if (resultNum == 2)
-            {
-                result2 = DistanceBetweenPoints(shapeCenter, results2[0]) > DistanceBetweenPoints(shapeCenter, results2[1]) ? results2[0] : results2[1];
-            }
-
-            LPoint *part1;
-            LPoint *part2;
-            if (DistanceBetweenPoints(result1, result2) < minDistance * 0.9)
-            {
-                LPoint results3[2];
-                LPoint result3;
-                resultNum = FindEquidistantPoints(circle1, circle3, L, results3);
-                if (resultNum == 0)
-                    continue;
-                if (resultNum == 1)
-                    result3 = results3[0];
-                if (resultNum == 2)
-                {
-                    result3 = DistanceBetweenPoints(shapeCenter, results3[0]) > DistanceBetweenPoints(shapeCenter, results3[1]) ? results3[0] : results3[1];
-                }
-
-                angle1 = CalculateBearingDegrees(circle1, result3);
-                angle2 = CalculateBearingDegrees(circle3, result3);
-                double _angle1 = NormalizeAngleDegrees(angle1 + 180);
-                double _angle2 = NormalizeAngleDegrees(angle2 + 180);
-                // start - >angle1
-                //_angle1 -> _angle2
-                //
-                int cnt1 = SampleCircularArc(circle1.x, circle1.y, radius1 + innerDistance, startAngle, angle1, &part1);
-                int cnt2 = SampleCircularArc(result3.x, result3.y, radius1 + outerDistance, _angle1, _angle2, &part2);
-                if (capacity < 1.5 * (cnt1 + cnt2 + currentSize))
-                {
-                    int newCapacity = 1.5 * (cnt1 + cnt2 + currentSize);
-                    LPoint *tempArray = (LPoint *)realloc(totalPolygon, newCapacity * sizeof(LPoint));
-                    totalPolygon = tempArray;
-                    capacity = newCapacity;
-                }
-
-                for (j = 0; j < cnt1; j++)
-                {
-                    totalPolygon[currentSize] = part1[j];
-                    currentSize++;
-                }
-
-                for (j = 0; j < cnt2; j++)
-                {
-                    totalPolygon[currentSize] = part2[j];
-                    currentSize++;
-                }
-
-                if (helperCenters != NULL)
-                    helperCenters[helperCount++] = result3;
-                startAngle = angle2;
-                i++;
-                continue;
-                // special area
-            };
-            angle1 = CalculateBearingDegrees(circle1, result1);
-            angle2 = CalculateBearingDegrees(circle2, result1);
-            double _angle1 = NormalizeAngleDegrees(angle1 + 180);
-            double _angle2 = NormalizeAngleDegrees(angle2 + 180);
-
-            int cnt3 = SampleCircularArc(circle1.x, circle1.y, radius1 + innerDistance, startAngle, angle1, &part1);
-            int cnt4 = SampleCircularArc(result1.x, result1.y, radius1 + outerDistance, _angle1, _angle2, &part2);
-            if (capacity < 1.5 * (cnt3 + cnt4 + currentSize))
-            {
-                int newCapacity = 1.5 * (cnt3 + cnt4 + currentSize);
-                LPoint *tempArray = (LPoint *)realloc(totalPolygon, newCapacity * sizeof(LPoint));
-                totalPolygon = tempArray;
-                capacity = newCapacity;
-            }
-
-            for (j = 0; j < cnt3; j++)
-            {
-                totalPolygon[currentSize] = part1[j];
-                currentSize++;
-            }
-
-            for (j = 0; j < cnt4; j++)
-            {
-                totalPolygon[currentSize] = part2[j];
-                currentSize++;
-            }
-            if (helperCenters != NULL)
-                helperCenters[helperCount++] = result1;
-            startAngle = angle2;
-        }
-        LPoint *partSmall;
-        LPoint circle0 = LCircle_GetCenter(orderedObjects[0]);
-        long radius0 = LCircle_GetRadius(orderedObjects[0]);
-        int small = SampleCircularArc(circle0.x, circle0.y, radius0 + innerDistance, startAngle, -135.0, &partSmall);
-
-        if (capacity < small + currentSize)
-        {
-            int newCapacity = 1.5 * (small + currentSize);
-            LPoint *tempArray = (LPoint *)realloc(totalPolygon, newCapacity * sizeof(LPoint));
-            totalPolygon = tempArray;
-            capacity = newCapacity;
-        }
-
-        for (j = 0; j < small; j++)
-        {
-            totalPolygon[currentSize] = partSmall[j];
-            currentSize++;
-        }
-
-        if (currentSize > 3 &&
-            LPolygon_New(Cell_Now, outputLayer, totalPolygon, currentSize - 1) != NULL)
-            PublishBoundaryHelpers(Cell_Now, helperCenters, helperCount, referenceRadius);
-        free(totalPolygon);
-    }
-
-    double CalculateShortArcSweep(double start_angle, double end_angle)
-    {
-        double diff = end_angle - start_angle;
-
-        // Wrap the signed sweep to the shortest arc.
-        diff = NormalizeAngleDegrees(diff);
-        return diff;
-    }
-
-    int SampleCircularArc(long center_x, long center_y, long radius,
-                             double start_angle_deg, double end_angle_deg,
-                             LPoint **result)
-    {
-        // LPoint result;
-        double diff = CalculateShortArcSweep(start_angle_deg, end_angle_deg);
-        double curve = diff * (M_PI / 180.0) * radius;
-        int num_segments = (int)abs(curve / 100); // Sample at approximately 100 nm along the arc.
-        *result = (LPoint *)malloc(num_segments * sizeof(LPoint));
-        int i;
-        for (i = 0; i < num_segments; ++i)
-        {
-            double t = (double)i / num_segments;
-
-            double current_angle_deg = start_angle_deg + diff * t;
-            double current_angle_rad = current_angle_deg * (M_PI / 180.0);
-
-            (*result)[i].x = (long)(center_x + radius * cos(current_angle_rad));
-            (*result)[i].y = (long)(center_y + radius * sin(current_angle_rad));
-        }
-        return num_segments;
     }
 
     LObject *ReadBoundaryCircleSelection(int *count)
@@ -1114,11 +742,10 @@ module ContourMacros
                         LPoint *helperCenters = drawHelpers ? malloc((size_t)count * sizeof(*helperCenters)) : NULL;
                         if (drawHelpers && helperCenters == NULL)
                             LDialog_AlertBox("Could not allocate helper circles. Drawing the boundary only.");
-                        if (type == 0)
-                            OrderCirclesAndDrawContour(layer, objects, count, inner, outer, reference, helperCenters);
-                        else
-                            OrderCirclesAndDrawRoundedHexagonContour(layer, objects, count, inner, outer,
-                                                                    reference, corner, helperCenters);
+                        /* A circle has zero straight-sided core: its corner radius
+                           equals the reference radius, before adding each offset. */
+                        OrderRegularBoundary(layer, objects, count, inner, outer, reference,
+                                             type == 0 ? reference : corner, helperCenters);
                         free(helperCenters);
                         LSelection_DeselectAll();
                         LDisplay_Refresh();
@@ -1129,7 +756,7 @@ module ContourMacros
         free(objects);
     }
 
-    void OrderCirclesAndDrawRoundedHexagonContour(LLayer outputLayer, LObject * objects, int objectNum, long innerDistance, long outerDistance, long referenceRadius, long RoundRadius, LPoint *helperCenters)
+    void OrderRegularBoundary(LLayer outputLayer, LObject * objects, int objectNum, long innerDistance, long outerDistance, long referenceRadius, long RoundRadius, LPoint *helperCenters)
     {
 
         // put the left bottom circle to the first
@@ -1163,308 +790,236 @@ module ContourMacros
 
         //  create a new array to store the ordered circles
         LObject *orderedObjects = (LObject *)malloc(objectNum * sizeof(LObject));
+        if (!orderedObjects)
+        {
+            LDialog_AlertBox("Could not allocate the circle order.");
+            return;
+        }
         orderedObjects[0] = objects[0];
         int orderedObjectNum = 1;
         bool findSatus = FindNextBoundaryCircle(orderedObjects, orderedObjectNum, objects, objectNum, search_max_radius, search_min_radius);
         if (findSatus)
+            CreateRegularContour(outputLayer, orderedObjects, objectNum, innerDistance, outerDistance,
+                                        referenceRadius, (long)minDistance, RoundRadius, helperCenters);
+        else
+            LDialog_MsgBox("Order Fail");
+        free(orderedObjects);
+    }
+
+    /* A rounded hexagon is a regular hexagon of apothem 'core' plus a disk.
+       Its common normal with another one is the normal of their Minkowski
+       sum. A radial cut through the two centers is generally NOT tangent. */
+    typedef struct
+    {
+        DPoint point, normal;
+    } BoundaryContact;
+
+    typedef struct
+    {
+        DPoint center;
+        BoundaryContact from, to;
+    } BoundaryBridge;
+
+    double BoundaryContactError(DPoint base, DPoint helper, double core, double radius,
+                           double innerCore, double innerRadius, BoundaryContact *contact)
+    {
+        DPoint d = OutlineSubtract(helper, base);
+        double sector = M_PI / 3;
+        double angle = round(atan2(d.y, d.x) / sector) * sector;
+        DPoint u = OutlinePoint(cos(angle), sin(angle));
+        double half = core / sqrt(3.0);
+        double t = fmax(-half, fmin(half, OutlineCross(u, d)));
+        DPoint foot = OutlinePoint(core * u.x - t * u.y, core * u.y + t * u.x);
+        DPoint v = OutlineSubtract(d, foot);
+        double len = hypot(v.x, v.y);
+        double share = core > 0 ? innerCore / core : 0;
+        contact->normal = len > 0 ? OutlinePoint(v.x / len, v.y / len) : u;
+        contact->point = OutlinePoint(base.x + share * foot.x + innerRadius * contact->normal.x,
+                                      base.y + share * foot.y + innerRadius * contact->normal.y);
+        return len - radius;
+    }
+
+    /* Intersect the two expanded hexagons on the exterior side of the
+       chord. Solve both contact equations before rounding any coordinates. */
+    int FitBoundaryBridge(DPoint a, DPoint b, double side, double innerCore, double outerCore,
+                     double innerRadius, double outerRadius, BoundaryBridge *bridge)
+    {
+        DPoint d = OutlineSubtract(b, a);
+        double length = hypot(d.x, d.y);
+        double core = innerCore + outerCore, radius = innerRadius + outerRadius;
+        double reach = core + radius;
+        if (length <= 0 || length >= 2 * (core * 2 / sqrt(3.0) + radius))
+            return 0;
+        double h = sqrt(fmax(0, reach * reach - length * length / 4));
+        /* For two circles the exterior intersection is exact. The hexagonal
+           case uses it as an initial estimate for the contact equations. */
+        double offset = side * (core == 0 ? h : fmax(h, 0.1 * reach)) / length;
+        DPoint p = OutlinePoint((a.x + b.x) / 2 + offset * d.y, (a.y + b.y) / 2 - offset * d.x);
+        if (core == 0)
         {
-            LDialog_MsgBox("Order Success");
+            bridge->center = p;
+            BoundaryContactError(a, p, 0, radius, 0, innerRadius, &bridge->from);
+            BoundaryContactError(b, p, 0, radius, 0, innerRadius, &bridge->to);
+            return 1;
+        }
+        int i;
+        for (i = 0; i < 16; i++)
+        {
+            double e = BoundaryContactError(a, p, core, radius, innerCore, innerRadius, &bridge->from);
+            double f = BoundaryContactError(b, p, core, radius, innerCore, innerRadius, &bridge->to);
+            DPoint u = bridge->from.normal, v = bridge->to.normal;
+            double det = OutlineCross(u, v);
+            if (fabs(det) < 1e-10 || side * OutlineCross(d, OutlineSubtract(p, a)) >= 0)
+                return 0;
+            if (fmax(fabs(e), fabs(f)) < 1e-6)
+            {
+                bridge->center = p;
+                return 1;
+            }
+            p.x -= (e * v.y - f * u.y) / det;
+            p.y -= (f * u.x - e * v.x) / det;
+        }
+        return 0;
+    }
+
+    /* Walk the normal angles, reflecting clockwise sweeps into increasing
+       order. Sector boundaries supply the exact endpoints of straight faces. */
+    int AppendBoundarySpan(LayoutOutline *outline, DPoint center, double core, double radius,
+                      BoundaryContact start, BoundaryContact end, double side, double sign, double spacing)
+    {
+        double sector = M_PI / 3;
+        double first = atan2(side * sign * start.normal.y, sign * start.normal.x);
+        double last = atan2(side * sign * end.normal.y, sign * end.normal.x);
+        if (last < first - 1e-9)
+            last += 2 * M_PI;
+        if (!OutlineAppend(outline, start.point))
+            return 0;
+        /* A circle has no face boundaries. Sample the complete sweep once,
+           keeping the exact shared contacts at both ends, including closure. */
+        if (core == 0)
+        {
+            double chord = fmax(spacing, sqrt(2 * radius));
+            int segments = (int)ceil(radius * (last - first) / chord);
+            int j;
+            for (j = 1; j < segments; j++)
+                if (!OutlineAppend(outline, OutlineArcPoint(center, radius, side * (first + (last - first) * j / segments))))
+                    return 0;
+            return OutlineAppend(outline, end.point);
+        }
+        int k;
+        for (k = (int)floor(first / sector); k * sector < last; k++)
+        {
+            double lo = fmax(first, k * sector), hi = fmin(last, (k + 1) * sector);
+            if (hi - lo < 1e-9)
+                continue;
+            DPoint c = OutlineArcPoint(center, 2 * core / sqrt(3.0), side * (k + 0.5) * sector);
+            /* Limit sagitta to about a quarter of a grid unit. */
+            double chord = fmax(spacing, sqrt(2 * radius));
+            int n = (int)ceil(radius * (hi - lo) / chord);
+            int j;
+            for (j = 0; j <= n; j++)
+                if (!OutlineAppend(outline, OutlineArcPoint(c, radius, side * (lo + (hi - lo) * j / n))))
+                    return 0;
+        }
+        return OutlineAppend(outline, end.point);
+    }
+
+    int BuildRegularContour(DPoint *centers, int count, double inner, double outer,
+                        double innerRadius, double outerRadius, double pitch,
+                        double spacing, BoundaryBridge *bridges, LayoutOutline *outline)
+    {
+        double area = 0, a = inner - innerRadius, b = outer - outerRadius;
+        int i, used = 0;
+        if (count < 3 || a < 0 || b < 0 || innerRadius <= 0 || outerRadius <= 0)
+            return 0;
+        for (i = 1; i < count - 1; i++)
+            area += OutlineCross(OutlineSubtract(centers[i], centers[0]), OutlineSubtract(centers[i+1], centers[0]));
+        double side = area > 0 ? 1 : -1;
+        /* Consecutive helpers that nearly coincide mark an inset lattice
+           site. Bridge its two neighbors, including across the array seam. */
+        for (i = 0; i < count; i++)
+            if (!FitBoundaryBridge(centers[i], centers[(i+1)%count], side, a, b, innerRadius, outerRadius, &bridges[i]))
+                return 0;
+        for (i = 0; i < count; i++)
+            if (OutlineDistance(bridges[(i+count-1)%count].center, bridges[i].center) >= 0.9 * pitch)
+                centers[used++] = centers[i];
+        if (used < 3)
+            return 0;
+        if (used != count)
+            for (i = 0; i < used; i++)
+                if (!FitBoundaryBridge(centers[i], centers[(i+1)%used], side, a, b, innerRadius, outerRadius, &bridges[i]))
+                    return 0;
+        for (i = 0; i < used; i++)
+        {
+            BoundaryBridge prev = bridges[(i+used-1)%used], next = bridges[i];
+            if (!AppendBoundarySpan(outline, centers[i], a, innerRadius, prev.to, next.from, side, 1, spacing) ||
+                !AppendBoundarySpan(outline, next.center, b, outerRadius, next.from, next.to, -side, -1, spacing))
+                return 0;
+        }
+        CloseLayoutOutline(outline);
+        int n = 0;
+        for (i = 0; i < outline->count; i++)
+        {
+            DPoint q = OutlinePoint(round(outline->points[i].x), round(outline->points[i].y));
+            if (fabs(q.x) > WORLD_MAX || fabs(q.y) > WORLD_MAX)
+                return 0;
+            if (!n || OutlineDistance(q, outline->points[n-1]) >= spacing)
+                outline->points[n++] = q;
+        }
+        while (n > 1 && OutlineDistance(outline->points[n-1], outline->points[0]) < spacing)
+            n--;
+        outline->count = n;
+        return n >= 3 ? used : 0;
+    }
+
+    void CreateRegularContour(LLayer layer, LObject *objects, int count, long innerDistance,
+                                     long outerDistance, long reference, long pitch, long corner, LPoint *helpers)
+    {
+        LCell cell = LCell_GetVisible();
+        double inner = (double)reference + innerDistance, outer = (double)reference + outerDistance;
+        double ri = (double)corner + innerDistance, ro = (double)corner + outerDistance;
+        double spacing = 0.01 / LFile_IntUtoMicrons(LCell_GetFile(cell), 1);
+        if (corner > reference)
+        {
+            LDialog_AlertBox("Corner radius cannot exceed the reference radius.");
+            return;
+        }
+        LayoutOutline outline = {0};
+        DPoint *centers = malloc(count * sizeof(*centers));
+        BoundaryBridge *bridges = malloc(count * sizeof(*bridges));
+        LPoint *points = NULL;
+        int i, used = 0;
+        if (centers && bridges)
+        {
+            for (i = 0; i < count; i++)
+            {
+                LPoint p = LCircle_GetCenter(objects[i]);
+                centers[i] = OutlinePoint(p.x, p.y);
+            }
+            used = BuildRegularContour(centers, count, inner, outer, ri > 0 ? ri : inner / 3.7,
+                                   ro > 0 ? ro : outer / 3.7, pitch, spacing, bridges, &outline);
+            if (used)
+                points = malloc(outline.count * sizeof(*points));
+        }
+        if (points)
+        {
+            for (i = 0; i < outline.count; i++)
+                points[i] = LPoint_Set((LCoord)outline.points[i].x, (LCoord)outline.points[i].y);
+            if (helpers)
+                for (i = 0; i < used; i++)
+                    helpers[i] = LPoint_Set((LCoord)round(bridges[i].center.x), (LCoord)round(bridges[i].center.y));
+            if (LPolygon_New(cell, layer, points, outline.count) != NULL)
+                PublishBoundaryHelpers(cell, helpers, used, reference);
+            else
+                LDialog_AlertBox("Could not create the regular boundary.");
         }
         else
-        {
-            LDialog_MsgBox("Order Fail");
-            return;
-        }
-        // calcu
-        LPoint *centerPoints;
-        centerPoints = (LPoint *)malloc((objectNum) * sizeof(LPoint));
-        ReadCircleCenters(objects, objectNum, centerPoints);
-        LPoint center;
-        center = CalculateMeanPoint(centerPoints, objectNum);
-
-        CreateRoundedHexagonContour(outputLayer, orderedObjects, objectNum, innerDistance, outerDistance, referenceRadius, (long)minDistance, center, RoundRadius, helperCenters);
-    }
-
-    /* Follow the same boundary order while sampling rounded hexagonal pieces. */
-    void CreateRoundedHexagonContour(LLayer outputLayer, LObject * orderedObjects, int orderedObjectNum, long innerDistance, long outerDistance, long referenceRadius, long minDistance, LPoint shapeCenter, long RoundRadius, LPoint *helperCenters)
-    {
-        // referenceRadius means the radius of the circle
-        LCell Cell_Now = LCell_GetVisible();
-
-        double startAngle = -135; // start from left bottom circle
-        double angle1, angle2;
-        int i, j, helperCount = 0;
-        long currentSize = 0;
-        long capacity = 1000;
-        LPoint *totalPolygon = (LPoint *)malloc(capacity * sizeof(LPoint));
-        if (totalPolygon == NULL)
-        {
-            LDialog_AlertBox("Could not allocate the boundary polygon.");
-            return;
-        }
-        for (i = 0; i < orderedObjectNum; i++)
-        {
-            LObject circle_1 = orderedObjects[i];
-            LObject circle_2 = orderedObjects[(i + 1) % orderedObjectNum];
-            LObject circle_3 = orderedObjects[(i + 2) % orderedObjectNum];
-            LPoint center_1 = LCircle_GetCenter(circle_1);
-            LPoint center_2 = LCircle_GetCenter(circle_2);
-            LPoint center_3 = LCircle_GetCenter(circle_3);
-
-            double delta_X = minDistance / 2.0;
-            double delta_Y = ((referenceRadius + innerDistance) * 2.0 - minDistance / 2.0) * tan(M_PI / 6) + (referenceRadius + outerDistance) / cos(M_PI / 6);
-            double delta_L = sqrt(delta_X * delta_X + delta_Y * delta_Y);
-
-            LPoint results1[2], results2[2], results3[2];
-            int resultNum1, resultNum2, resultNum3;
-            resultNum1 = FindEquidistantPoints(center_1, center_2, delta_L, results1);
-            resultNum2 = FindEquidistantPoints(center_2, center_3, delta_L, results2);
-
-            double sp_delta_Y = minDistance / 2.0 * sqrt(3);
-            double sp_L = minDistance / 2.0 * sqrt(3) / cos(M_PI / 6);
-            double sp_x1 = (2 * referenceRadius + innerDistance + outerDistance - sp_L) / sin(M_PI / 6);
-            double sp_x2 = minDistance / 2.0 * sqrt(3) * tan(M_PI / 6);
-            double sp_delta_X = sp_x1 + sp_x2;
-            delta_L = sqrt(sp_delta_X * sp_delta_X + sp_delta_Y * sp_delta_Y);
-            resultNum3 = FindEquidistantPoints(center_1, center_3, delta_L, results3);
-
-            LPoint result1, result2, result3;
-            if (resultNum1 == 0 || resultNum2 == 0 || resultNum3 == 0)
-                continue;
-            if (resultNum1 == 1)
-                result1 = results1[0];
-            if (resultNum1 == 2)
-            {
-                result1 = DistanceBetweenPoints(shapeCenter, results1[0]) > DistanceBetweenPoints(shapeCenter, results1[1]) ? results1[0] : results1[1];
-            }
-            if (resultNum2 == 1)
-                result2 = results2[0];
-            if (resultNum2 == 2)
-            {
-                result2 = DistanceBetweenPoints(shapeCenter, results2[0]) > DistanceBetweenPoints(shapeCenter, results2[1]) ? results2[0] : results2[1];
-            }
-            if (resultNum3 == 1)
-                result3 = results3[0];
-            if (resultNum3 == 2)
-            {
-                result3 = DistanceBetweenPoints(shapeCenter, results3[0]) > DistanceBetweenPoints(shapeCenter, results3[1]) ? results3[0] : results3[1];
-            }
-
-            LPoint *part1;
-            LPoint *part2;
-
-            if (DistanceBetweenPoints(result1, result2) < minDistance * 0.9)
-            {
-
-
-                angle1 = CalculateBearingDegrees(center_1, result3);
-                angle2 = CalculateBearingDegrees(center_3, result3);
-                double _angle1 = NormalizeAngleDegrees(angle1 + 180);
-                double _angle2 = NormalizeAngleDegrees(angle2 + 180);
-                // start - >angle1
-                //_angle1 -> _angle2
-                //
-                int cnt1 = SampleRoundedHexagonArc(center_1, referenceRadius + innerDistance, startAngle, angle1, &part1, RoundRadius + innerDistance);
-                int cnt2 = SampleRoundedHexagonArc(result3, referenceRadius + outerDistance, _angle1, _angle2, &part2, RoundRadius + outerDistance);
-                if (capacity < 1.5 * (cnt1 + cnt2 + currentSize))
-                {
-                    long newCapacity = (long)(1.5 * (cnt1 + cnt2 + currentSize));
-                    LPoint *tempArray = (LPoint *)realloc(totalPolygon, newCapacity * sizeof(LPoint));
-                    totalPolygon = tempArray;
-                    capacity = newCapacity;
-                }
-
-                for (j = 0; j < cnt1; j++)
-                {
-                    totalPolygon[currentSize] = part1[j];
-                    currentSize++;
-                }
-
-                for (j = 0; j < cnt2; j++)
-                {
-                    totalPolygon[currentSize] = part2[j];
-                    currentSize++;
-                }
-
-                if (helperCenters != NULL)
-                    helperCenters[helperCount++] = result3;
-                startAngle = angle2;
-                i++;
-                continue;
-                // special area
-            }
-            else
-            {
-                angle1 = CalculateBearingDegrees(center_1, result1);
-                angle2 = CalculateBearingDegrees(center_2, result1);
-                double _angle1 = NormalizeAngleDegrees(angle1 + 180);
-                double _angle2 = NormalizeAngleDegrees(angle2 + 180);
-
-                int cnt3 = SampleRoundedHexagonArc(center_1, referenceRadius + innerDistance, startAngle, angle1, &part1, RoundRadius + innerDistance);
-                int cnt4 = SampleRoundedHexagonArc(result1, referenceRadius + outerDistance, _angle1, _angle2, &part2, RoundRadius + outerDistance);
-                if (capacity < 1.5 * (cnt3 + cnt4 + currentSize))
-                {
-                    int newCapacity = 1.5 * (cnt3 + cnt4 + currentSize);
-                    LPoint *tempArray = (LPoint *)realloc(totalPolygon, newCapacity * sizeof(LPoint));
-                    totalPolygon = tempArray;
-                    capacity = newCapacity;
-                }
-
-                for (j = 0; j < cnt3; j++)
-                {
-                    totalPolygon[currentSize] = part1[j];
-                    currentSize++;
-                }
-
-                for (j = 0; j < cnt4; j++)
-                {
-                    totalPolygon[currentSize] = part2[j];
-                    currentSize++;
-                }
-                if (helperCenters != NULL)
-                    helperCenters[helperCount++] = result1;
-                startAngle = angle2;
-            }
-
-        }
-
-        LPoint *partSmall;
-        LPoint circle0 = LCircle_GetCenter(orderedObjects[0]);
-        long radius0 = LCircle_GetRadius(orderedObjects[0]);
-        int small = SampleRoundedHexagonArc(circle0, radius0 + innerDistance, startAngle, -135.0, &partSmall, RoundRadius + innerDistance);
-
-        if (capacity < small + currentSize)
-        {
-            long newCapacity = (long)(1.5 * (small + currentSize));
-            LPoint *tempArray = (LPoint *)realloc(totalPolygon, newCapacity * sizeof(LPoint));
-            totalPolygon = tempArray;
-            capacity = newCapacity;
-        }
-
-        for (j = 0; j < small; j++)
-        {
-            totalPolygon[currentSize] = partSmall[j];
-            currentSize++;
-        }
-
-        if (currentSize > 3 &&
-            LPolygon_New(Cell_Now, outputLayer, totalPolygon, currentSize - 1) != NULL)
-            PublishBoundaryHelpers(Cell_Now, helperCenters, helperCount, referenceRadius);
-        free(totalPolygon);
-    }
-
-    int SampleRoundedHexagonArc(LPoint center, LCoord R, double start_angle_deg, double end_angle_deg,
-                                         LPoint **result, long RoundRadius)
-    {
-        double r = 1 / 3.7 * R; // default value
-        if (RoundRadius > 0)
-        {
-            r = RoundRadius;
-        }
-        double curve = r * M_PI / 3;
-        int n_coner = curve / 20; // Sample at approximately 20 nm along each corner.
-        int n_sum = 6 * n_coner;
-        double center_distance = ((double)R - r) * 2 / 3 * sqrt(3);
-        *result = (LPoint *)malloc(n_sum * sizeof(LPoint));
-
-        if (*result == NULL)
-        {
-            LDialog_AlertBox("Memory allocation failed for points array.");
-            return 0;
-        }
-
-        double diff = CalculateShortArcSweep(start_angle_deg, end_angle_deg);
-        double delta_theta = M_PI / 3 / n_coner * abs(diff) / diff;
-        int i, j;
-        long count = 0;
-
-        for (i = 0; i < n_sum; i++)
-        {
-            double theta = (i % n_coner) * delta_theta;
-            int n = i / n_coner;
-            double new_center_x = center.x + center_distance * cos(M_PI / 6 + n * M_PI / 3);
-            double new_center_y = center.y + center_distance * sin(M_PI / 6 + n * M_PI / 3);
-            double start_theta = diff > 0 ? n * M_PI / 3 : (n + 1) * M_PI / 3;
-
-            long x, y;
-            x = (long)(new_center_x + r * cos(start_theta + theta));
-            y = (long)(new_center_y + r * sin(start_theta + theta));
-
-            LPoint p;
-            p.x = x;
-            p.y = y;
-            (*result)[i] = p;
-            count++;
-        }
-
-        // Filter the samples to the requested angular interval.
-        long filtered_count = 0;
-        for (i = 0; i < count; i++)
-        {
-            double angle = CalculateBearingDegrees(center, (*result)[i]);
-            angle = NormalizeAngleDegrees(angle);
-            double start_angle_norm = NormalizeAngleDegrees(start_angle_deg);
-            double end_angle_norm = NormalizeAngleDegrees(end_angle_deg);
-
-            bool is_between;
-            if (diff > 0) // Clockwise.
-            {
-                if (start_angle_norm < end_angle_norm)
-                    is_between = (angle >= start_angle_norm && angle <= end_angle_norm);
-                else
-                    is_between = (angle >= start_angle_norm || angle <= end_angle_norm);
-            }
-            else // Counterclockwise.
-            {
-                if (start_angle_norm > end_angle_norm)
-                    is_between = (angle <= start_angle_norm && angle >= end_angle_norm);
-                else
-                    is_between = (angle <= start_angle_norm || angle >= end_angle_norm);
-            }
-
-            if (is_between)
-            {
-                (*result)[filtered_count] = (*result)[i];
-                filtered_count++;
-            }
-        }
-
-        // Sort the retained points by distance along the signed sweep, including across the angular seam.
-        for (i = 0; i < filtered_count - 1; i++)
-        {
-            for (j = 0; j < filtered_count - i - 1; j++)
-            {
-                double angle1 = CalculateBearingDegrees(center, (*result)[j]);
-                double angle2 = CalculateBearingDegrees(center, (*result)[j + 1]);
-                angle1 = NormalizeAngleDegrees(angle1);
-                angle2 = NormalizeAngleDegrees(angle2);
-
-                bool need_swap;
-                if (diff > 0) // Clockwise.
-                {
-                    if (angle1 < angle2)
-                        need_swap = (angle2 - angle1 > 180);
-                    else
-                        need_swap = (angle1 - angle2 < 180);
-                }
-                else // Counterclockwise.
-                {
-                    if (angle1 > angle2)
-                        need_swap = (angle1 - angle2 > 180);
-                    else
-                        need_swap = (angle2 - angle1 < 180);
-                }
-
-                if (need_swap)
-                {
-                    LPoint temp = (*result)[j];
-                    (*result)[j] = (*result)[j + 1];
-                    (*result)[j + 1] = temp;
-                }
-            }
-        }
-
-        return filtered_count;
+            LDialog_AlertBox(centers && bridges && !used ? "Cannot fit a tangent boundary. Check pitch and distances."
+                                                        : "Could not allocate the boundary polygon.");
+        free(points);
+        free(centers);
+        free(bridges);
+        FreeLayoutOutline(&outline);
     }
 
     double CalculateVectorAngleCosine(LPoint point1, LPoint point2)
