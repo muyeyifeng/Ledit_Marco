@@ -23,7 +23,36 @@ union _LObject { struct { LVertex first; long count; LShapeType type; }; };
 struct _LSelection { LObject obj; LSelection next; } picks[3];
 static unsigned char blob[1024];
 static unsigned int bytes;
-static int pass;
+static int pass, mode, windows, deny, fileCalls;
+static char *display;
+#include <errno.h>
+int LDialog_PickList(const char *title, const char *options[], int n, int initial)
+{
+    assert(n==2 && initial==0);
+    return mode;
+}
+LWindow LWindow_NewTextWindow(const char *path,LWindowType type)
+{
+    assert(type==TEXT);
+    return (LWindow)1;
+}
+LStatus LWindow_SetText(LWindow w,const char *text)
+{
+    free(display);
+    display=malloc(strlen(text)+1);
+    assert(display);
+    strcpy(display,text);
+    windows++;
+    return LStatusOK;
+}
+LStatus LWindow_MakeVisible(LWindow w) { return LStatusOK; }
+static FILE *tryFile(const char *path,const char *access)
+{
+    fileCalls++;
+    if(deny && access[0]=='a') { errno=EACCES; return NULL; }
+    return fopen(path,access);
+}
+#define fopen tryFile
 #define LObject_GetVertexList(o) ((o)->first)
 #define LVertex_GetCount(o) ((o)->count)
 #define LVertex_GetNext(v) ((v)->next)
@@ -98,7 +127,28 @@ int main(void)
     SaveFilletSource(obj,&stored,&selected);
     FreeLayoutOutline(&stored);
     FreeLayoutOutline(&selected);
+    mode=0;
+    ExportPolygonPoints();
+    assert(windows==1 && fileCalls==0 && strstr(display,"end_report 2\n"));
+    char *reference=malloc(strlen(display)+1);
+    assert(reference);
+    strcpy(reference,display);
+    mode=1;
+    deny=1;
+    ExportPolygonPoints();
+    assert(windows==2 && fileCalls>0 && !strcmp(reference,display));
+    deny=0;
     for(pass=0;pass<3;pass++) ExportPolygonPoints();
+    assert(windows==2);
+    mode=-1; pass=0;
+    ExportPolygonPoints();
+    assert(windows==2);
+    PolygonReport big={0};
+    for(int i=0;i<100000;i++) AppendPolygonLine(&big,"raw %d 100 200\n",i);
+    assert(big.length>1000000 && !big.failed && strstr(big.text,"raw 99999 100 200"));
+    free(big.text);
+    free(reference);
+    free(display);
     return 0;
 }
 """

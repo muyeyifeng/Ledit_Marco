@@ -348,7 +348,12 @@
 
 在 `Ledit_ShapeConversionMacros.c` 中。选中一个或多个圆角失败的原始多边形，运行宏。填入失败时的半径（µm），不知道时可留空。宏只读取几何，既不运行圆角也不改变选区。若目标在 Instance 内，请进入相应子 Cell 选中多边形。
 
-成功后弹窗显示文件路径。按 Win+R，输入 `%TEMP%`，按修改时间查找最新的 `LeditPolygon_*.txt`。分析时发送完整文件即可。每次生成独立文件，一个文件可包含多个多边形。如果弹窗的 `Incomplete geometry` 大于 0，仍可用文件中的原始点和错误标记定位问题。
+在 `Polygon report destination` 中选择导出方式。
+
+- 默认的 `L-Edit text window (copy or Save As)` 直接打开文本窗口，宏无需写临时文件。关闭提示框后，在文本窗口按 Ctrl+A、Ctrl+C 复制，或用 Save As 另存到有写权限的文件夹。
+- `TXT file in TEMP` 生成独立的 `LeditPolygon_*.txt`，弹窗显示文件路径。若目录不可用或写入失败，宏会显示原因并尝试将同一份报告打开在文本窗口中。
+
+发送从 `LeditPolygon 1` 到 `end_report` 的完整内容即可。一个报告可以包含多个多边形。如果弹窗的 `Incomplete geometry` 大于 0，仍可用原始点和错误标记定位问题。
 
 - `raw` 按原顺序记录顶点序号、数据库整数坐标、微米坐标、下一顶点序号、弦长（µm）和边类型。最后一条边指回第 1 点，重复点不合并。
 - `arc` 包含原生曲边的方向、起终点、半径、圆心和精确圆心。几何量以数据库单位记录。
