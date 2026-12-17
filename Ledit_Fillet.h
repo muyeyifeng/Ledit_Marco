@@ -834,6 +834,87 @@ int FitFilletTransitions(LayoutOutline *outline, double radius, double step)
     return changed && RoundedOutlineIsSimple(outline);
 }
 
+/* Clip the feasible disk centers against one inward-offset supporting line. */
+int ClipFilletCenters(const LayoutOutline *input, LayoutOutline *result,
+                      DPoint a, DPoint b, double side, double radius)
+{
+    double length = OutlineDistance(a, b);
+    if (length <= 0)
+        return 0;
+    result->count = 0;
+    DPoint p = input->points[input->count - 1];
+    double d = side * FilletOrientation(a, b, p) / length - radius;
+    int i;
+    for (i = 0; i < input->count; i++)
+    {
+        DPoint q = input->points[i];
+        double e = side * FilletOrientation(a, b, q) / length - radius;
+        if ((d < 0) != (e < 0))
+        {
+            double t = d / (d - e);
+            if (!OutlineAppend(result, OutlinePoint(p.x + t * (q.x - p.x), p.y + t * (q.y - p.y))))
+                return 0;
+        }
+        if (e >= 0 && !OutlineAppend(result, q))
+            return 0;
+        p = q;
+        d = e;
+    }
+    CloseLayoutOutline(result);
+    return result->count >= 3;
+}
+
+/* Convex opening: an entire chain of short chords can disappear in the
+   inward offset. Each remaining center vertex generates one full-radius
+   arc, joined to its neighbors by common external tangents. */
+int RoundConvexFillet(const LayoutOutline *input, LayoutOutline *output,
+                      double radius, double minStep, double step)
+{
+    LayoutOutline centers = {0}, scratch = {0};
+    double side = RollingOrientation(input);
+    int i, valid = 0;
+    for (i = 0; i < input->count; i++)
+        if (side * FilletTurnAt(input, i) < -1e-9)
+            return 0;
+    if (!CopyFilletSamples(input, &centers))
+        goto cleanup;
+    for (i = 0; i < input->count; i++)
+    {
+        if (!ClipFilletCenters(&centers, &scratch, input->points[i],
+                               input->points[(i + 1) % input->count], side, radius))
+            goto cleanup;
+        LayoutOutline swap = centers;
+        centers = scratch;
+        scratch = swap;
+    }
+    output->count = 0;
+    output->twiceArcArea = 0;
+    for (i = 0; i < centers.count; i++)
+    {
+        DPoint c = centers.points[i], p = centers.points[(i + centers.count - 1) % centers.count];
+        double start = atan2(c.y - p.y, c.x - p.x) - side * M_PI / 2;
+        double sweep = FilletTurnAt(&centers, i);
+        if (side * sweep < -1e-8)
+            goto cleanup;
+        if (!OutlineAppend(output, OutlineArcPoint(c, radius, start)))
+            goto cleanup;
+        if (fabs(sweep) > 1e-9)
+        {
+            double chord = SampledArcStep(radius, step, sweep);
+            if (OutlineArcSegments(radius, sweep, chord, 0) > 0 &&
+                !OutlineAppendArc(output, c, radius, start, sweep, chord, 0, 1))
+                goto cleanup;
+        }
+    }
+    output->twiceArcArea = 0;
+    ThinFilletSamples(output, step);
+    valid = ValidateRoundedOutline(output, minStep, 0) && RollingFit(output, radius, step);
+cleanup:
+    FreeLayoutOutline(&centers);
+    FreeLayoutOutline(&scratch);
+    return valid;
+}
+
 int RoundFilletContour(const LayoutOutline *source, LayoutOutline *output, double radius,
                        double minStep, double step, double *appliedRadius)
 {
@@ -844,6 +925,8 @@ int RoundFilletContour(const LayoutOutline *source, LayoutOutline *output, doubl
     const LayoutOutline *input = PrepareFilletContour(source, &clean) ? &clean : source;
 
     int valid = TryRoundedFillets(input, output, corners, radius, minStep, step);
+    if (!valid && input == &clean)
+        valid = RoundConvexFillet(input, output, radius, minStep, step);
     if (!valid && CopyFilletSamples(input, &prepared) &&
         FitFilletTransitions(&prepared, radius, SampledFilletChord(radius, step)))
         valid = TryRoundedFillets(&prepared, output, corners, radius, minStep, step);

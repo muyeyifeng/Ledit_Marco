@@ -1,7 +1,8 @@
-"""Run with Python and a C compiler in PATH (MSVC developer shell on Windows)."""
+"""Run with a C compiler in PATH. Optionally pass a single LeditPolygon input report."""
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
@@ -99,8 +100,54 @@ void checkPeak(DPoint *points, int n, double r, double peak)
     }
 }
 
-int main(void)
+void replay(void)
 {
+    double r, spacing, step, x, y, applied = 0;
+    int count, smooth;
+    LayoutOutline input = {0}, output = {0};
+    assert(scanf("%lf%lf%lf%d", &r, &spacing, &step, &count) == 4);
+    for (int i = 0; i < count; i++)
+    {
+        assert(scanf("%lf%lf%d", &x, &y, &smooth) == 3);
+        assert(OutlineAppend(&input, OutlinePoint(x, y)));
+        input.smooth[i] = smooth;
+    }
+    applied = RoundCircularCrescent(&input, &output, r, spacing, step);
+    if (applied < r || !RollingFit(&output, r, step))
+        assert(RoundFilletContour(&input, &output, r, spacing, step, &applied));
+    assert(ValidateRoundedOutline(&output, spacing, 0));
+    assert(RollingFit(&output, r, step));
+    double shortest = HUGE_VAL, largest = 0;
+    for (int i = 0; i < output.count; i++)
+    {
+        shortest = fmin(shortest, FilletEdgeLength(&output, i));
+        largest = fmax(largest, fabs(FilletTurnAt(&output, i)));
+    }
+    printf("replay: input=%d r=%g output=%d shortest=%g max_turn_deg=%g\\n",
+           count, r, output.count, shortest, largest * 180 / M_PI);
+    FreeLayoutOutline(&input);
+    FreeLayoutOutline(&output);
+}
+
+int main(int argc, char **argv)
+{
+    if (argc > 1)
+        replay();
+    /* A shallow cut across two sampled shoulders. A 4 um disk needs to
+       bridge many chords of the existing 3.7 um arcs on both sides. */
+    DPoint cut[200];
+    int n = 0;
+    for (int k = 0; k < 4; k++)
+    {
+        DPoint c = {k == 0 || k == 3 ? 7700 : 3700, k < 2 ? 7300 : 3700};
+        for (int j = 0; j <= 40; j++)
+        {
+            DPoint p = OutlineArcPoint(c, 3700, (40*k + j)*M_PI/80);
+            if (p.y <= 10000)
+                cut[n++] = OutlinePoint(round(p.x), round(p.y));
+        }
+    }
+    check(cut, n, 4000, 1);
     LayoutOutline legacy = {0};
     DPoint recovered;
     assert(OutlineAppend(&legacy, OutlinePoint(-500,-100)));
@@ -216,4 +263,15 @@ with tempfile.TemporaryDirectory() as tmp:
               if shutil.which("cl") else ["cc", "-std=gnu11", "-fsyntax-only", "-I", str(root), "macro.c"])
     subprocess.run(syntax, cwd=tmp, check=True)
     subprocess.run(cmd, cwd=tmp, check=True)
-    subprocess.run([str(Path(tmp, "test.exe"))], cwd=tmp, check=True)
+    run = [str(Path(tmp, "test.exe"))]
+    payload = None
+    if len(sys.argv) > 1:
+        lines = [line.split() for line in Path(sys.argv[1]).read_text(encoding="utf-8-sig").splitlines()]
+        fields = {row[0]: row[1] for row in lines if len(row) == 2}
+        points = [row[2:] for row in lines if row and row[0] == "input"]
+        assert fields["polygon_count"] == "1" and fields["fillet_source"] == "input"
+        assert len(points) == int(fields["input_count"]) and float(fields["radius_dbu"]) > 0
+        header = [fields[k] for k in ("radius_dbu", "min_spacing_dbu", "arc_step_dbu", "input_count")]
+        payload = "\n".join(" ".join(row) for row in [header, *points])
+        run.append("replay")
+    subprocess.run(run, cwd=tmp, input=payload, text=True, check=True)
