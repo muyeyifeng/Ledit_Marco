@@ -422,15 +422,101 @@ int ExtendSharpFilletSides(LayoutOutline *outline, double step)
 
 #include "Ledit_RollingFillet.h"
 
+DPoint FilletGridPoint(DPoint p, int index)
+{
+    return OutlinePoint(round(p.x) + index % 3 - 1, round(p.y) + index / 3 - 1);
+}
+
+/* A local snap can use up the next chord's spacing. Find the minimum
+   total squared displacement over the closed chain of 3x3 grid choices.
+   Start after a long edge when possible so closure is automatic. */
+int SnapShortFilletChords(LayoutOutline *outline, double minimum)
+{
+    int n = outline->count, i, j, k, start = 0, independent = 0;
+    if (n < 3 || n > INT_MAX / 9)
+        return 0;
+    for (i = 0; i < n; i++)
+        if (OutlineDistance(outline->points[i], outline->points[(i+1)%n]) > minimum + 2*sqrt(2.0))
+        {
+            start = (i+1)%n;
+            independent = 1;
+            break;
+        }
+    unsigned char *parent = malloc((size_t)n * 9);
+    DPoint *best = malloc(n * sizeof(*best));
+    double bestCost = HUGE_VAL;
+    if (parent != NULL && best != NULL)
+    {
+        int seed;
+        for (seed = 0; seed < (independent ? 1 : 9); seed++)
+        {
+            double cost[9] = {0};
+            for (i = 0; i < n; i++)
+            {
+                DPoint p = outline->points[(start+i)%n];
+                DPoint prev = outline->points[(start+i+n-1)%n];
+                double next[9];
+                for (j = 0; j < 9; j++)
+                {
+                    next[j] = HUGE_VAL;
+                    DPoint v = FilletGridPoint(p, j);
+                    DPoint delta = OutlineSubtract(v, p);
+                    double error = OutlineDot(delta, delta);
+                    if (error > 2 || (!independent && i == 0 && j != seed))
+                        continue;
+                    if (i == 0)
+                        next[j] = error;
+                    else for (k = 0; k < 9; k++)
+                    {
+                        if (cost[k] + error >= next[j] ||
+                            OutlineDistance(FilletGridPoint(prev, k), v) < minimum)
+                            continue;
+                        next[j] = cost[k] + error;
+                        parent[9*i+j] = (unsigned char)k;
+                    }
+                }
+                memcpy(cost, next, sizeof(cost));
+            }
+            for (j = 0; j < 9; j++)
+            {
+                if (cost[j] >= bestCost || (!independent &&
+                    OutlineDistance(FilletGridPoint(outline->points[n-1], j),
+                                    FilletGridPoint(outline->points[0], seed)) < minimum))
+                    continue;
+                bestCost = cost[j];
+                k = j;
+                for (i = n-1; i >= 0; i--)
+                {
+                    int vertex = (start+i)%n;
+                    best[vertex] = FilletGridPoint(outline->points[vertex], k);
+                    if (i > 0)
+                        k = parent[9*i+k];
+                }
+            }
+        }
+        if (bestCost < HUGE_VAL)
+            memcpy(outline->points, best, n * sizeof(*best));
+    }
+    free(parent);
+    free(best);
+    return bestCost < HUGE_VAL;
+}
+
 int TryRoundedFillets(const LayoutOutline *input, LayoutOutline *output, LayoutFillet *corners,
                       double radius, double minStep, double step)
 {
-    int reserveSpan;
-    for (reserveSpan = 1; reserveSpan >= 0; reserveSpan--)
+    /* Near the spacing limit a conservative grid allowance can cost
+       an entire chord. Retry at the true minimum and check the snapped result. */
+    int attempt, attempts = radius < 4 * step ? 6 : 2;
+    for (attempt = 0; attempt < attempts; attempt++)
     {
-        if (!BuildRoundedOutline(input, output, corners, radius, SampledFilletChord(radius, step), reserveSpan))
+        double minimum = attempt < 2 ? step : (attempt < 4 ? minStep : fmax(1, minStep - sqrt(2.0)));
+        double chord = SampledFilletChord(radius, minimum);
+        if (!BuildRoundedOutline(input, output, corners, radius, chord, 1 - attempt % 2))
             continue;
         CloseLayoutOutline(output);
+        if (attempt >= 2 && !SnapShortFilletChords(output, minStep))
+            continue;
         if ((ValidateRoundedOutline(output, minStep, 0) ||
              RefineRoundedOutline(output, radius, minStep, step)) && RollingFit(output, radius, step))
             return 1;
@@ -588,15 +674,179 @@ int HasConcaveFilletBoundary(const LayoutOutline *outline)
     return 0;
 }
 
-int RoundFilletContour(LayoutOutline *input, LayoutOutline *output, double radius,
-                       double minStep, double step, double *appliedRadius)
+/* Leave the raw outline intact for re-rounding. One database unit covers
+   the transverse jitter of points snapped to the design grid. */
+int PrepareFilletContour(const LayoutOutline *input, LayoutOutline *clean)
 {
-    LayoutOutline prepared = {0};
-    LayoutFillet *corners = malloc(input->count * sizeof(*corners));
-    if (corners == NULL)
+    if (!CopyFilletSamples(input, clean))
+        return 0;
+    SimplifyFilletSamples(clean, 1.0);
+    if (clean->count < 3 || !RoundedOutlineIsSimple(clean) ||
+        RollingOrientation(clean) != RollingOrientation(input))
+        return 0;
+    return 1;
+}
+
+double FilletFreeSpan(DPoint a, DPoint b, DPoint c, DPoint d, double radius)
+{
+    double first = FilletTurn(a, b, c), last = FilletTurn(b, c, d);
+    return OutlineDistance(b, c) - radius * (tan(fabs(first) / 2) + tan(fabs(last) / 2));
+}
+
+DPoint FilletSlide(DPoint p, DPoint toward, double distance)
+{
+    double t = distance / OutlineDistance(p, toward);
+    return OutlinePoint(p.x + t * (toward.x - p.x), p.y + t * (toward.y - p.y));
+}
+
+/* Two or three alternating turns can compete for the same short edge.
+   Keep the peak and the directions of the two outside lines. Slide the
+   shoulders along those lines only as far as needed for full-radius arcs.
+   A three-turn group handles both sides together, independent of winding. */
+int FitFilletTransition(LayoutOutline *outline, int start, int peak,
+                        double radius, double step)
+{
+    int n = outline->count;
+    int left = (start + n - 1) % n, mid = (start + 1) % n;
+    int end = (mid + peak) % n, right = (end + 1) % n;
+    if (n < 4 + peak || outline->smooth[start] || outline->smooth[mid] || outline->smooth[end])
+        return 0;
+    DPoint a = outline->points[left], b = outline->points[start], c = outline->points[mid];
+    DPoint d = outline->points[end], e = outline->points[right];
+    double first = FilletTurnAt(outline, start), last = FilletTurnAt(outline, end);
+    double turn = FilletTurnAt(outline, mid);
+    if (first * turn >= 0 || (peak && last * turn >= 0))
+        return 0;
+    double before = FilletFreeSpan(a, b, c, peak ? d : e, radius);
+    double after = peak ? FilletFreeSpan(b, c, d, e, radius) : before;
+    if (fmin(before, after) >= step || (peak && fmax(before, after) >= step))
         return 0;
 
+    /* Do not consume a neighbouring corner's tangent or reverse a bend. */
+    double leftRoom = OutlineDistance(a, b) - step - radius * tan(fabs(FilletTurnAt(outline, left)) / 2);
+    double rightRoom = OutlineDistance(d, e) - step - radius * tan(fabs(FilletTurnAt(outline, right)) / 2);
+    double low = 0, high = fmin(radius, fmin(leftRoom, rightRoom));
+    if (high <= 0)
+        return 0;
+    int iteration;
+    for (iteration = 0; iteration < 32; iteration++)
+    {
+        double move = (low + high) / 2;
+        DPoint u = FilletSlide(b, a, move), v = FilletSlide(d, e, move);
+        double gap = peak ? fmin(FilletFreeSpan(a, u, c, v, radius),
+                                 FilletFreeSpan(u, c, v, e, radius)) :
+                            FilletFreeSpan(a, u, v, e, radius);
+        if (gap < step)
+            low = move;
+        else
+            high = move;
+    }
+    DPoint u = FilletSlide(b, a, high), v = FilletSlide(d, e, high);
+    double t1 = FilletTurn(a, u, peak ? c : v), t2 = FilletTurn(peak ? c : u, v, e);
+    if (first * t1 <= 0 || last * t2 <= 0 || (peak && turn * FilletTurn(u, c, v) <= 0) ||
+        high + radius * tan(fabs(t1) / 2) > leftRoom ||
+        high + radius * tan(fabs(t2) / 2) > rightRoom ||
+        FilletFreeSpan(a, u, peak ? c : v, peak ? v : e, radius) < step ||
+        (peak && FilletFreeSpan(u, c, v, e, radius) < step))
+        return 0;
+    outline->points[start] = u;
+    outline->points[end] = v;
+    return 1;
+}
+
+/* A pointed cap may consist of several same-direction bends. When its
+   entire width is below a diameter, preserve its extremum as the virtual
+   tip. Only combine a single lobe bounded by collinear exterior edges. */
+int GroupFilletPeak(LayoutOutline *outline, int start, double radius, double step)
+{
+    int n = outline->count, left = (start + n - 1) % n;
+    DPoint a = outline->points[left], b = outline->points[start];
+    DPoint axis = OutlineSubtract(b, a);
+    double len = hypot(axis.x, axis.y), turn = FilletTurnAt(outline, start);
+    if (len <= step || fabs(turn) < 1e-6)
+        return 0;
+    axis.x /= len;
+    axis.y /= len;
+    int i, tip = -1;
+    double height = 0, last = 0;
+    for (i = 1; i < n - 2; i++)
+    {
+        int j = (start + i) % n;
+        DPoint p = OutlineSubtract(outline->points[j], b);
+        double x = OutlineDot(axis, p), y = OutlineCross(axis, p);
+        if (x < last - 2 || x >= 2 * radius || fabs(y) >= 2 * radius)
+            return 0;
+        last = x;
+        if (turn * FilletTurnAt(outline, j) > 0)
+        {
+            DPoint q = outline->points[(j + 1) % n];
+            DPoint d = outline->points[j];
+            if (i < 3 || tip < 0 || OutlineDot(axis, OutlineSubtract(q, d)) <= step ||
+                height < step || OutlineDistance(b, RollingNearest(b, a, q)) > sqrt(2.0) ||
+                OutlineDistance(d, RollingNearest(d, a, q)) > sqrt(2.0))
+                return 0;
+            DPoint apex = outline->points[tip];
+            /* A plateau is not a pointed tip. Do not turn a flat pad
+               into an asymmetric spike by retaining just one endpoint. */
+            int k;
+            for (k = 1; k < i; k++)
+            {
+                int index = (start + k) % n;
+                DPoint delta = OutlineSubtract(outline->points[index], b);
+                if (index != tip && height - fabs(OutlineCross(axis, delta)) <= sqrt(2.0))
+                    return 0;
+            }
+            for (k = 1; k < i - 1; k++)
+            {
+                int drop = (start + 1) % outline->count;
+                RemoveFilletVertex(outline, drop);
+                if (drop == 0)
+                    start--;
+            }
+            int mid = (start + 1) % outline->count;
+            outline->points[mid] = apex;
+            outline->smooth[mid] = 0;
+            return 1;
+        }
+        if (turn * y < 0)
+            return 0;
+        if (fabs(y) > height)
+        {
+            tip = j;
+            height = fabs(y);
+        }
+    }
+    return 0;
+}
+
+int FitFilletTransitions(LayoutOutline *outline, double radius, double step)
+{
+    int peak, i, changed = 0;
+    for (i = 0; i < outline->count; i++)
+        if (GroupFilletPeak(outline, i, radius, step))
+        {
+            changed = 1;
+            i = -1;
+        }
+    for (peak = 1; peak >= 0; peak--)
+        for (i = 0; i < outline->count; i++)
+            changed |= FitFilletTransition(outline, i, peak, radius, step);
+    return changed && RoundedOutlineIsSimple(outline);
+}
+
+int RoundFilletContour(const LayoutOutline *source, LayoutOutline *output, double radius,
+                       double minStep, double step, double *appliedRadius)
+{
+    LayoutOutline prepared = {0}, clean = {0};
+    LayoutFillet *corners = malloc(source->count * sizeof(*corners));
+    if (corners == NULL)
+        return 0;
+    const LayoutOutline *input = PrepareFilletContour(source, &clean) ? &clean : source;
+
     int valid = TryRoundedFillets(input, output, corners, radius, minStep, step);
+    if (!valid && CopyFilletSamples(input, &prepared) &&
+        FitFilletTransitions(&prepared, radius, SampledFilletChord(radius, step)))
+        valid = TryRoundedFillets(&prepared, output, corners, radius, minStep, step);
     if (!valid && CopyFilletSamples(input, &prepared))
     {
         ThinFilletSamples(&prepared, minStep);
@@ -625,6 +875,7 @@ int RoundFilletContour(LayoutOutline *input, LayoutOutline *output, double radiu
         valid = 1;
     }
     FreeLayoutOutline(&prepared);
+    FreeLayoutOutline(&clean);
     free(corners);
     return valid;
 }
@@ -783,10 +1034,16 @@ int InferFilletCorner(const LayoutOutline *outline, int left, int right, int cho
     int i = (left + 1) % count;
     for (;; i = (i + 1) % count)
     {
-        if (fabs(OutlineDistance(outline->points[i], center) - radius) > tolerance)
+        /* Chord length is not a measure of coordinate uncertainty. A
+           real bump must not be swallowed by an inferred legacy arc. */
+        if (fabs(OutlineDistance(outline->points[i], center) - radius) > fmin(tolerance, 2.0))
             return 0;
         if (i == right)
             break;
+        DPoint radial = OutlineSubtract(outline->points[i], center);
+        DPoint next = OutlineSubtract(outline->points[(i + 1) % count], center);
+        if (OutlineCross(radial, next) * signedRadius <= 0)
+            return 0;
     }
 
     *vertex = OutlinePoint(a.x + alongIncoming * incoming.x, a.y + alongIncoming * incoming.y);
@@ -879,6 +1136,7 @@ RoundedPolygonResult CreateRoundedPolygon(LCell cell, LLayer layer, LObject sour
     {
         result = RoundUnfit;
         int valid = 0;
+        int inferred = 0;
         int plainPolygon = shape == LPolygon && !LPolygon_HasCurve(source);
         unsigned int inputHash = plainPolygon ? FilletOutlineHash(&input, 1) : 0;
         const LayoutOutline *rounded = &output;
@@ -889,7 +1147,8 @@ RoundedPolygonResult CreateRoundedPolygon(LCell cell, LLayer layer, LObject sour
             if (!recovered)
             {
                 sourceContour.count = 0;
-                recovered = InferLegacyFilletSource(&input, &sourceContour, step);
+                inferred = InferLegacyFilletSource(&input, &sourceContour, step);
+                recovered = inferred;
             }
             if (recovered)
                 base = &sourceContour;
@@ -911,6 +1170,11 @@ RoundedPolygonResult CreateRoundedPolygon(LCell cell, LLayer layer, LObject sour
             {
                 *appliedRadius = 0;
                 valid = RoundFilletContour(base, &output, radius, minStep, step, appliedRadius);
+                if (!valid && inferred)
+                {
+                    base = &input;
+                    valid = RoundFilletContour(base, &output, radius, minStep, step, appliedRadius);
+                }
             }
         }
 

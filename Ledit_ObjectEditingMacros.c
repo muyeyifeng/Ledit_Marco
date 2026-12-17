@@ -26,18 +26,17 @@ module ObjectEditingMacros
 #include "Ledit_OutputLayer.h"
 #include "Ledit_Outline.h"
 #include "Ledit_PolygonCircleRoute.h"
+#include "Ledit_Inspection.h"
+#include "Ledit_CellTools.h"
+#include "Ledit_Scale.h"
 
 	void PlaceCirclesAlongPolygon(void);
-	void AccumulateObjectBounds(LObject selectedObject, long *xLeft, long *xRight, long *yBottom, long *yTop);
 	void SetCircleRadius(LObject circle, long target_radius);
-	void ScaleObjectAroundPoint(LLayer outputLayer, LObject selectedObject, LPoint polygonCenter, double scaleFactor);
-	void ScaleSelectionAroundPoint();
-	void ScaleSelectionAroundObjectCenters();
-	void OffsetSelectedCircleRadii();
+	void OffsetSelectedCircleRadii(void);
 	bool ObjectsHaveSameGeometry(LObject object1, LObject object2);
-	void DeleteDuplicateObjects();
-	void SetSelectedCircleRadii();
-	void InspectObjectDistanceFromOrigin();
+	void DeleteDuplicateObjects(void);
+	void SetSelectedCircleRadii(void);
+	void InspectObjectDistanceFromOrigin(void);
 	void RegisterObjectEditingMacros(void);
 
 	/* Place circle centers on the boundary or on a one-radius parallel route. */
@@ -117,324 +116,25 @@ module ObjectEditingMacros
 		}
 	}
 
-	void AccumulateObjectBounds(LObject selectedObject, long *xLeft, long *xRight, long *yBottom, long *yTop)
-	{
-		LShapeType selectedShapeType = LObject_GetShape(selectedObject);
-		// Function for selectedObject exmple get the left xcoord
-		switch (selectedShapeType)
-		{
-		case 0: // LBox
-		{
-			LRect rect = LBox_GetRect(selectedObject);
-			// get rect xmin
-			if (rect.x0 < rect.x1 && rect.x0 < *xLeft)
-				*xLeft = rect.x0;
-			if (rect.x1 < rect.x0 && rect.x1 < *xLeft)
-				*xLeft = rect.x1;
-			// get rect xmax
-			if (rect.x0 < rect.x1 && rect.x1 > *xRight)
-				*xRight = rect.x1;
-			if (rect.x1 < rect.x0 && rect.x0 > *xRight)
-				*xRight = rect.x0;
-			// get rect ymin
-			if (rect.y0 < rect.y1 && rect.y0 < *yBottom)
-				*yBottom = rect.y0;
-			if (rect.y1 < rect.y0 && rect.y1 < *yBottom)
-				*yBottom = rect.y1;
-			// get rect ymax
-			if (rect.y0 < rect.y1 && rect.y1 > *yTop)
-				*yTop = rect.y1;
-			if (rect.y1 < rect.y0 && rect.y0 > *yTop)
-				*yTop = rect.y0;
-			break;
-		}
-		case 1: // LCircle
-		{
-			LPoint center = LCircle_GetCenter(selectedObject);
-			LCoord r = LCircle_GetRadius(selectedObject);
-			// get Circle xmin
-			if (center.x - r < *xLeft)
-				*xLeft = center.x - r;
-			// get Circle xmax
-			if (center.x + r > *xRight)
-				*xRight = center.x + r;
-			// get Circle ymin
-			if (center.y - r < *yBottom)
-				*yBottom = center.y - r;
-			// get Circle ymax
-			if (center.y + r > *yTop)
-				*yTop = center.y + r;
-			break;
-		}
-		case 2: // LWire
-		case 3: // LPolygon
-		{
-			LVertex vertex = LObject_GetVertexList(selectedObject);
-			while (vertex != NULL)
-			{
-				LPoint point = LVertex_GetPoint(vertex);
-				// get Polygon xmin
-				if (point.x < *xLeft)
-					*xLeft = point.x;
-				// get Polygon xmax
-				if (point.x > *xRight)
-					*xRight = point.x;
-				// get Polygon ymin
-				if (point.y < *yBottom)
-					*yBottom = point.y;
-				// get Polygon xmax
-				if (point.y > *yTop)
-					*yTop = point.y;
-				vertex = LVertex_GetNext(vertex);
-			}
-			break;
-		}
-		case 4: // LTorus
-		{
-			LTorusParams pParams;
-			LStatus lStatus = LTorus_GetParams(selectedObject, &pParams);
-			if (lStatus == 0)
-			{
-				// get Torus xmin
-				if (pParams.ptCenter.x - pParams.nOuterRadius < *xLeft)
-					*xLeft = pParams.ptCenter.x - pParams.nOuterRadius;
-				// get Torus xmax
-				if (pParams.ptCenter.x + pParams.nOuterRadius > *xRight)
-					*xRight = pParams.ptCenter.x + pParams.nOuterRadius;
-				// get Torus ymin
-				if (pParams.ptCenter.y - pParams.nOuterRadius < *yBottom)
-					*yBottom = pParams.ptCenter.y - pParams.nOuterRadius;
-				// get Torus ymax
-				if (pParams.ptCenter.y + pParams.nOuterRadius > *yTop)
-					*yTop = pParams.ptCenter.y + pParams.nOuterRadius;
-			}
-			break;
-		}
-		case 5: // LPie
-		{
-			LPieParams pParams;
-			LStatus lStatus = LPie_GetParams(selectedObject, &pParams);
-			if (lStatus == 0)
-			{
-				// get Pie xmin
-				if (pParams.ptCenter.x - pParams.nRadius < *xLeft)
-					*xLeft = pParams.ptCenter.x - pParams.nRadius;
-				// get Pie xmax
-				if (pParams.ptCenter.x + pParams.nRadius > *xRight)
-					*xRight = pParams.ptCenter.x + pParams.nRadius;
-				// get Pie ymin
-				if (pParams.ptCenter.y - pParams.nRadius < *yBottom)
-					*yBottom = pParams.ptCenter.y - pParams.nRadius;
-				// get Pie ymax
-				if (pParams.ptCenter.y + pParams.nRadius > *yTop)
-					*yTop = pParams.ptCenter.y + pParams.nRadius;
-			}
-			break;
-		}
-		default:
-			break;
-		}
-	}
-
 	void SetCircleRadius(LObject circle, long target_radius)
 	{
 		LCell Cell_Now = LCell_GetVisible();
 		LLayer LLayer_Now = LObject_GetLayer(Cell_Now, circle);
 
 		LPoint center = LCircle_GetCenter(circle);
-		if (target_radius != LCircle_GetRadius(circle) && RecordMacroObjectEdit(Cell_Now, circle))
+		if (target_radius > 0 && target_radius <= WORLD_MAX && target_radius != LCircle_GetRadius(circle) && RecordMacroObjectEdit(Cell_Now, circle))
 			LCircle_Set(Cell_Now, circle, center, target_radius);
 	}
 
-	/* Apply the scale to coordinates relative to the supplied pivot and write the new shape to the output layer. */
-	void ScaleObjectAroundPoint(LLayer outputLayer, LObject selectedObject, LPoint polygonCenter, double scaleFactor)
+	void OffsetSelectedCircleRadii(void)
 	{
 		LCell Cell_Now = LCell_GetVisible();
-
-		LShapeType selectedShapeType = LObject_GetShape(selectedObject);
-		// Function for selectedObject exmple get the left xcoord
-		switch (selectedShapeType)
-		{
-		case LBox:
-		{
-			LRect box = LBox_GetRect(selectedObject);
-			LBox_New(Cell_Now, outputLayer,
-					 polygonCenter.x + (box.x0 - polygonCenter.x) * scaleFactor,
-					 polygonCenter.y + (box.y0 - polygonCenter.y) * scaleFactor,
-					 polygonCenter.x + (box.x1 - polygonCenter.x) * scaleFactor,
-					 polygonCenter.y + (box.y1 - polygonCenter.y) * scaleFactor);
-			break;
-		}
-		case 1: // LCircle
-		{
-			LPoint center = LCircle_GetCenter(selectedObject);
-			LCoord r = LCircle_GetRadius(selectedObject);
-			long point_x = (long)(polygonCenter.x + (center.x - polygonCenter.x) * scaleFactor);
-			long point_y = (long)(polygonCenter.y + (center.y - polygonCenter.y) * scaleFactor);
-			LPoint newPoint = LPoint_Set(point_x, point_y);
-			LCoord r_Scaled = (long)(r * scaleFactor);
-			LCircle_New(Cell_Now, outputLayer, newPoint, r_Scaled);
-			break;
-		}
-		case 3: // LPolygon
-		{
-			LVertex vertex = LObject_GetVertexList(selectedObject);
-			long cnt = LVertex_GetCount(selectedObject);
-			LPoint *points;
-			points = (LPoint *)malloc((cnt) * sizeof(LPoint));
-			if (points == NULL)
-				break;
-			int j = 0;
-			while (vertex != NULL)
-			{
-				LPoint point = LVertex_GetPoint(vertex);
-				// point.x
-				// point.y
-				long point_x = (long)(polygonCenter.x + (point.x - polygonCenter.x) * scaleFactor);
-				long point_y = (long)(polygonCenter.y + (point.y - polygonCenter.y) * scaleFactor);
-				points[j] = LPoint_Set(point_x, point_y);
-				j++;
-				vertex = LVertex_GetNext(vertex);
-			}
-			LPolygon_New(Cell_Now, outputLayer, points, j);
-			free(points);
-			break;
-		}
-		case 4: // LTorus
-		{
-			LTorusParams tParams;
-			LStatus lStatus = LTorus_GetParams(selectedObject, &tParams);
-			if (lStatus == 0)
-			{
-				/* Define parameters for a torus */
-				LTorusParams _tParams;
-				long point_x = (long)(polygonCenter.x + (tParams.ptCenter.x - polygonCenter.x) * scaleFactor);
-				long point_y = (long)(polygonCenter.y + (tParams.ptCenter.y - polygonCenter.y) * scaleFactor);
-				LPoint newPoint = LPoint_Set(point_x, point_y);
-
-				_tParams.ptCenter = newPoint;
-				_tParams.nInnerRadius = tParams.nInnerRadius * scaleFactor;
-				_tParams.nOuterRadius = tParams.nOuterRadius * scaleFactor;
-				_tParams.dStartAngle = tParams.dStartAngle;
-				_tParams.dStopAngle = tParams.dStopAngle;
-
-				LTorus_CreateNew(Cell_Now, outputLayer, &_tParams);
-			}
-			break;
-		}
-		case 5: // LPie
-		{
-			LPieParams pParams;
-			LStatus lStatus = LPie_GetParams(selectedObject, &pParams);
-			if (lStatus == 0)
-			{
-				LPieParams _pParams;
-				long point_x = (long)(polygonCenter.x + (pParams.ptCenter.x - polygonCenter.x) * scaleFactor);
-				long point_y = (long)(polygonCenter.y + (pParams.ptCenter.y - polygonCenter.y) * scaleFactor);
-				LPoint newPoint = LPoint_Set(point_x, point_y);
-
-				_pParams.ptCenter = newPoint;
-				_pParams.nRadius = pParams.nRadius * scaleFactor;
-				_pParams.dStartAngle = pParams.dStartAngle;
-				_pParams.dStopAngle = pParams.dStopAngle;
-
-				LPie_CreateNew(Cell_Now, outputLayer, &_pParams);
-			}
-			break;
-		}
-		default:
-			break;
-		}
-	}
-
-	void ScaleSelectionAroundPoint()
-	{
-		LCell cell = LCell_GetVisible();
-		OutputLayerChoice output;
-		if (!ChooseOutputLayer(cell, 1, &output))
-			return;
-
-		LDialogItem Dialog_Items[3] = {{"Scale Factor (>0)", "1"},
-									   {"Center Coord X (um)", "0"},
-									   {"Center Coord Y (um)", "0"}};
-		double scaleFactor;
-		double center_x, center_y;
-		int keep;
-		if (LDialog_MultiLineInputBox("Scale Selected Object", Dialog_Items, 3))
-		{
-			scaleFactor = (double)(atof(Dialog_Items[0].value)); // get the Scale Factor
-			center_x = (double)(atof(Dialog_Items[1].value));
-			center_y = (double)(atof(Dialog_Items[2].value));
-		}
-		else
-		{
-			return;
-		}
-		LSelection selection = LSelection_GetList();
-		while (selection != NULL)
-		{
-			LObject selectedObject = LSelection_GetObject(selection);
-			selection = LSelection_GetNext(selection);
-			LLayer outputLayer = ResolveObjectOutputLayer(cell, &output, selectedObject);
-			if (outputLayer == NULL)
-				continue;
-			LPoint polygonCenter = LPoint_Set((long)(center_x * 1000), (long)(center_y * 1000));
-			ScaleObjectAroundPoint(outputLayer, selectedObject, polygonCenter, scaleFactor);
-		}
-		LDisplay_Refresh();
-		ReportSkippedOutputLayers(&output);
-	}
-
-	void ScaleSelectionAroundObjectCenters()
-	{
-		LCell cell = LCell_GetVisible();
-		OutputLayerChoice output;
-		if (!ChooseOutputLayer(cell, 1, &output))
-			return;
-
-		LDialogItem Dialog_Items[1] = {{"Scale Factor (>0)", "1"}};
-		double scaleFactor;
-		int keep;
-		if (LDialog_MultiLineInputBox("Scale Selected Object", Dialog_Items, 1))
-		{
-			scaleFactor = (double)(atof(Dialog_Items[0].value)); // get the Scale Factor
-		}
-		else
-		{
-			return;
-		}
-		LSelection selection = LSelection_GetList();
-		while (selection != NULL)
-		{
-			LObject selectedObject = LSelection_GetObject(selection);
-			selection = LSelection_GetNext(selection);
-			LLayer outputLayer = ResolveObjectOutputLayer(cell, &output, selectedObject);
-			if (outputLayer == NULL)
-				continue;
-			long xLeft = WORLD_MAX;
-			long xRight = -WORLD_MAX;
-			long yBottom = WORLD_MAX;
-			long yTop = -WORLD_MAX;
-			AccumulateObjectBounds(selectedObject, &xLeft, &xRight, &yBottom, &yTop);
-
-			LPoint polygonCenter = LPoint_Set((long)((xLeft + xRight) / 2), (long)((yBottom + yTop) / 2));
-			ScaleObjectAroundPoint(outputLayer, selectedObject, polygonCenter, scaleFactor);
-		}
-		LDisplay_Refresh();
-		ReportSkippedOutputLayers(&output);
-	}
-
-	void OffsetSelectedCircleRadii()
-	{
-		LCell Cell_Now = LCell_GetVisible();
-		LDialogItem Dialog_Items[2] = {{"Radius change (um, signed)", "0"},
-									   {"Keep Original Objects (1 = yes, 0 = no)", "1"}};
+		LDialogItem Dialog_Items[1] = {{"Radius change (um, signed)", "0"}};
 		long radiusChange;
-		int keep;
-		if (LDialog_MultiLineInputBox("Edit selected objects", Dialog_Items, 2))
+
+		if (LDialog_MultiLineInputBox("Edit selected objects", Dialog_Items, 1))
 		{
-			radiusChange = (long)(atof(Dialog_Items[0].value) * 1000); // get the radius_offset
-			keep = atoi(Dialog_Items[1].value);						   // get the keep
+			radiusChange = LFile_MicronsToIntU(LCell_GetFile(Cell_Now), atof(Dialog_Items[0].value)); // get the radius_offset
 		}
 		else
 		{
@@ -454,10 +154,6 @@ module ObjectEditingMacros
 				break;
 			default:
 				break;
-			}
-			if (keep != 1)
-			{
-				DeleteMacroObject(Cell_Now, selectedObject);
 			}
 		}
 		LDisplay_Refresh();
@@ -542,7 +238,7 @@ module ObjectEditingMacros
 		}
 	}
 
-	void DeleteDuplicateObjects()
+	void DeleteDuplicateObjects(void)
 	{
 		LCell cell = LCell_GetVisible();
 		LSelection selection;
@@ -581,17 +277,15 @@ module ObjectEditingMacros
 		LDisplay_Refresh();
 	}
 
-	void SetSelectedCircleRadii()
+	void SetSelectedCircleRadii(void)
 	{
 		LCell Cell_Now = LCell_GetVisible();
-		LDialogItem Dialog_Items[2] = {{"Target radius (um)", "0"},
-									   {"Keep Original Objects (1 = yes, 0 = no)", "1"}};
+		LDialogItem Dialog_Items[1] = {{"Target radius (um)", "0"}};
 		long tar_radius;
-		int keep;
-		if (LDialog_MultiLineInputBox("Edit selected objects", Dialog_Items, 2))
+
+		if (LDialog_MultiLineInputBox("Edit selected objects", Dialog_Items, 1))
 		{
-			tar_radius = (long)(atof(Dialog_Items[0].value) * 1000); // get the tar_radius
-			keep = atoi(Dialog_Items[1].value);						 // get the keep
+			tar_radius = LFile_MicronsToIntU(LCell_GetFile(Cell_Now), atof(Dialog_Items[0].value)); // get the tar_radius
 		}
 		else
 		{
@@ -610,15 +304,11 @@ module ObjectEditingMacros
 			default:
 				break;
 			}
-			if (keep != 1)
-			{
-				DeleteMacroObject(Cell_Now, selectedObject);
-			}
 		}
 		LDisplay_Refresh();
 	}
 
-	void DeleteSelectedObjectsByShape()
+	void DeleteSelectedObjectsByShape(void)
 	{
 		LCell Cell_Now = LCell_GetVisible();
 		/*
@@ -671,7 +361,7 @@ module ObjectEditingMacros
 		LDisplay_Refresh();
 	}
 
-	void InspectObjectDistanceFromOrigin()
+	void InspectObjectDistanceFromOrigin(void)
 	{
 		LCell Cell_Now = LCell_GetVisible();
 		LFile File_Now = LCell_GetFile(Cell_Now);
@@ -701,18 +391,58 @@ module ObjectEditingMacros
 		UndoLastMacroInCell();
 	}
 
-	void RegisterObjectEditingMacros(void)
-	{
-		LMacro_Register("Modifiy_Selected_Object_UnionSize_func", "UndoableSetSelectedCircleRadii");
-		LMacro_Register("Modifiy_Selected_Object_Offset", "UndoableOffsetSelectedCircleRadii");
-		LMacro_Register("Modifiy_Delete_Duplicates_func", "UndoableDeleteDuplicateObjects");
-		LMacro_Register("Modifiy_Delete_Objects_ByType_func", "UndoableDeleteSelectedObjectsByShape");
-		LMacro_Register("Route_Circle_func", "UndoablePlaceCirclesAlongPolygon");
-		LMacro_Register("Scale_SelectedObject_ByObjectCenter_func", "UndoableScaleSelectionAroundObjectCenters");
-		LMacro_Register("Scale_SelectedObject_SetCenter_func", "UndoableScaleSelectionAroundPoint");
-		LMacro_Register("TestFunc_func", "InspectObjectDistanceFromOrigin");
-		LMacro_Register("Undo Last Macro", "UndoLastMacro");
-	}
+    void ScaleSelectionMenu(void)
+    {
+        const char *choices[] = {"Individual object centers", "Common point"};
+        switch (LDialog_PickList("Scale copies", choices, 2, 0))
+        {
+        case 0: UndoableScaleSelectionAroundObjectCenters(); break;
+        case 1: UndoableScaleSelectionAroundPoint(); break;
+        }
+    }
+
+    void RadiusMenu(void)
+    {
+        const char *choices[] = {"Set radius", "Add signed offset"};
+        switch (LDialog_PickList("Circle radius", choices, 2, 0))
+        {
+        case 0: UndoableSetSelectedCircleRadii(); break;
+        case 1: UndoableOffsetSelectedCircleRadii(); break;
+        }
+    }
+
+    void InspectionMenu(void)
+    {
+        const char *choices[] = {"Smallest shapes by area", "Small polygon corners", "Distance from origin"};
+        switch (LDialog_PickList("Inspect current cell", choices, 3, 0))
+        {
+        case 0: FindSmallShapes(); break;
+        case 1: FindSmallCorners(); break;
+        case 2: InspectObjectDistanceFromOrigin(); break;
+        }
+    }
+
+    void RegisterObjectEditingMacros(void)
+    {
+#if LEDIT_LEGACY_MENU
+        LMacro_Register("Modifiy_Selected_Object_UnionSize_func", "UndoableSetSelectedCircleRadii");
+        LMacro_Register("Modifiy_Selected_Object_Offset", "UndoableOffsetSelectedCircleRadii");
+        LMacro_Register("Scale_SelectedObject_ByObjectCenter_func", "UndoableScaleSelectionAroundObjectCenters");
+        LMacro_Register("Scale_SelectedObject_SetCenter_func", "UndoableScaleSelectionAroundPoint");
+        LMacro_Register("TestFunc_func", "InspectObjectDistanceFromOrigin");
+        LMacro_Register("Find_Small_Shapes_func", "FindSmallShapes");
+        LMacro_Register("Find_Small_Corners_func", "FindSmallCorners");
+#else
+        LMacro_Register("Scale_Selection_func", "ScaleSelectionMenu");
+        LMacro_Register("Edit_Circle_Radius_func", "RadiusMenu");
+        LMacro_Register("Inspect_Layout_func", "InspectionMenu");
+#endif
+        LMacro_Register("Modifiy_Delete_Duplicates_func", "UndoableDeleteDuplicateObjects");
+        LMacro_Register("Modifiy_Delete_Objects_ByType_func", "UndoableDeleteSelectedObjectsByShape");
+        LMacro_Register("Route_Circle_func", "UndoablePlaceCirclesAlongPolygon");
+        LMacro_Register("Undo Last Macro", "UndoLastMacro");
+        LMacro_Register("Cell_Hierarchy_func", "CellHierarchyTools");
+    }
 } /* End of ObjectEditingMacros. */
 
 RegisterObjectEditingMacros();

@@ -24,14 +24,14 @@ module RegularShapeMacros
 #include "Ledit_MacroUndo.h"
 #include "Ledit_OutputLayer.h"
 
-	void DrawEllipsePolygon();
-	void DrawRegularPolygonBySideLength();
-	void DrawRegularPolygonByCircumradius();
+	void DrawEllipsePolygon(void);
+	void DrawRegularPolygonBySideLength(void);
+	void DrawRegularPolygonByCircumradius(void);
 	void CreateRegularPolygon(LLayer outputLayer, LPoint center, long radius, int edgeNum, double rad);
 	LPoint *SampleEllipseVertices(long a, long b, int n, double rad);
 	void RegisterRegularShapeMacros(void);
 
-	void DrawEllipsePolygon()
+	void DrawEllipsePolygon(void)
 	{
 		LLayer outputLayer = PickOutputLayer(LCell_GetVisible());
 		if (outputLayer == NULL)
@@ -64,7 +64,7 @@ module RegularShapeMacros
 	}
 
 	/* Convert the requested side length to a circumradius before placing vertices. */
-	void DrawRegularPolygonBySideLength()
+	void DrawRegularPolygonBySideLength(void)
 	{
 		LLayer outputLayer = PickOutputLayer(LCell_GetVisible());
 		if (outputLayer == NULL)
@@ -104,7 +104,7 @@ module RegularShapeMacros
 		LDisplay_Refresh();
 	}
 
-	void DrawRegularPolygonByCircumradius()
+	void DrawRegularPolygonByCircumradius(void)
 	{
 		LLayer outputLayer = PickOutputLayer(LCell_GetVisible());
 		if (outputLayer == NULL)
@@ -186,12 +186,26 @@ module RegularShapeMacros
 	DEFINE_UNDOABLE_MACRO(UndoableDrawRegularPolygonByCircumradius, DrawRegularPolygonByCircumradius, "Draw Polygon by Circumradius")
 	DEFINE_UNDOABLE_MACRO(UndoableDrawEllipsePolygon, DrawEllipsePolygon, "Draw Ellipse")
 
-	void RegisterRegularShapeMacros(void)
-	{
-		LMacro_Register("DrawPolygonByEdgeLenght_func", "UndoableDrawRegularPolygonBySideLength");
-		LMacro_Register("DrawPolygonByRadius_func", "UndoableDrawRegularPolygonByCircumradius");
-		LMacro_Register("DrawEllipse_func", "UndoableDrawEllipsePolygon");
-	}
+    void RegularPolygonMenu(void)
+    {
+        const char *choices[] = {"By side length", "By circumradius"};
+        switch (LDialog_PickList("Regular polygon", choices, 2, 0))
+        {
+        case 0: UndoableDrawRegularPolygonBySideLength(); break;
+        case 1: UndoableDrawRegularPolygonByCircumradius(); break;
+        }
+    }
+
+    void RegisterRegularShapeMacros(void)
+    {
+#if LEDIT_LEGACY_MENU
+        LMacro_Register("DrawPolygonByEdgeLenght_func", "UndoableDrawRegularPolygonBySideLength");
+        LMacro_Register("DrawPolygonByRadius_func", "UndoableDrawRegularPolygonByCircumradius");
+#else
+        LMacro_Register("Draw_Regular_Polygon_func", "RegularPolygonMenu");
+#endif
+        LMacro_Register("DrawEllipse_func", "UndoableDrawEllipsePolygon");
+    }
 } /* End of RegularShapeMacros. */
 
 RegisterRegularShapeMacros();

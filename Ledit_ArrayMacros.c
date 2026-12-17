@@ -24,30 +24,32 @@ module ArrayMacros
 #include "ldata.h" /* Main UPI header. */
 #include "Ledit_MacroUndo.h"
 #include "Ledit_OutputLayer.h"
+#include "Ledit_Outline.h"
+#include "Ledit_FillBoundary.h"
 
-	void MirrorSelectionAcrossLine();
+	void MirrorSelectionAcrossLine(void);
 	LObject MirrorRectangle(LLayer outputLayer, LObject selectRect, LPoint mirrorPoint, double rad);
 	LObject MirrorCircle(LLayer outputLayer, LObject selectCircle, LPoint mirrorPoint, double rad);
 	LObject MirrorPolygon(LLayer outputLayer, LObject selectPolygon, LPoint mirrorPoint, double rad);
 	LObject MirrorTorus(LLayer outputLayer, LObject selectTorus, LPoint mirrorPoint, double rad);
 	LObject MirrorPie(LLayer outputLayer, LObject selectPie, LPoint mirrorPoint, double rad);
 	LObject MirrorObject(LLayer outputLayer, LObject selectedObject, LPoint mirrorPoint, double rad, int keep);
-	void RotateSelectionAboutPoint();
+	void RotateSelectionAboutPoint(void);
 	LObject RotateRectangle(LLayer outputLayer, LObject selectRect, LPoint rotateCenter, double rad);
 	LObject RotateCircle(LLayer outputLayer, LObject selectCircle, LPoint rotateCenter, double rad);
 	LObject RotatePolygon(LLayer outputLayer, LObject selectPolygon, LPoint rotateCenter, double rad);
 	LObject RotateTorus(LLayer outputLayer, LObject selectTorus, LPoint rotateCenter, double rad);
 	LObject RotatePie(LLayer outputLayer, LObject selectPie, LPoint rotateCenter, double rad);
 	LObject RotateObject(LLayer outputLayer, LObject selectedObject, LPoint rotateCenter, double rad, int keep);
-	void CreateRingArrayByAngle();
-	void CreateRingArrayBySpacing();
-	void FillShapeWithConcentricRings();
-	void FillShapeWithHexagonalArray();
+	void CreateRingArrayByAngle(void);
+	void CreateRingArrayBySpacing(void);
+	void FillShapeWithConcentricRings(void);
+	void FillShapeWithHexagonalArray(void);
 	int CountSelectedObjects(LSelection selection);
-	void CreateLinearArrayByEdgeSpacing();
+	void CreateLinearArrayByEdgeSpacing(void);
 	void CopySelectionByEdgeSpacing(LCell cell, OutputLayerChoice *output, int arrayNumber, long distance, double deg);
 	int CalculateEdgeSpacingOffset(LObject selectedObject, long distance, double rad, double *offset);
-	void CreateLinearArrayByOffset();
+	void CreateLinearArrayByOffset(void);
 	void CopySelectionByOffset(LCell cell, OutputLayerChoice *output, int arrayNumber, double xOffset, double yOffset);
 	LObject CopyRectangle(LLayer outputLayer, LObject originObject, long xOffset, long yOffset);
 	LObject CopyCircle(LLayer outputLayer, LObject originObject, long xOffset, long yOffset);
@@ -56,19 +58,69 @@ module ArrayMacros
 	LObject CopyPie(LLayer outputLayer, LObject originObject, long xOffset, long yOffset);
 	LObject CopyObject(LLayer outputLayer, LObject selectedObject, long xOffset, long yOffset);
 	void AccumulateObjectBounds(LObject selectedObject, long *box);
-	double DistanceBetweenPoints(LPoint point1, LPoint point2);
 	double CalculatePolarAngle(LPoint p1, LPoint p2);
 	LPoint RotatePoint(LPoint p1, LPoint p2, double rad);
 	LPoint ReflectPointAcrossLine(LPoint p, LPoint linePoint, double rad);
-	void CopySelectionByRadialOffset();
-	void CopySelectionToRadius();
+	void CopySelectionByRadialOffset(void);
+	void CopySelectionToRadius(void);
 	void RegisterArrayMacros(void);
 
-	void MirrorSelectionAcrossLine()
+	/* Instances have no output layer. Copies retain their master, transform
+	   and array definition. Rotating an array lattice is not a translation. */
+	static int CopyPlacedInstance(LCell cell, LInstance inst, double dx, double dy,
+	                              double angle, int mode)
+	{
+		if (!inst || !LInstance_GetCell(inst) || LInstance_GetLock(inst))
+			return 0;
+		LTransform_Ex99 t = LInstance_GetTransform_Ex99(inst);
+		LPoint repeat = LInstance_GetRepeatCount(inst);
+		double x = t.translation.x + dx, y = t.translation.y + dy;
+		if (mode)
+		{
+			if (repeat.x > 1 || repeat.y > 1 || !isfinite(angle))
+				return 0;
+			double a = mode == 2 ? 2*angle : angle;
+			double u = t.translation.x - dx, v = t.translation.y - dy;
+			if (mode == 2)
+				v = -v;
+			x = dx + u*cos(a) - v*sin(a);
+			y = dy + u*sin(a) + v*cos(a);
+			double degrees = fabs(t.orientation);
+			int reflected = t.orientation < 0;
+			if (mode == 2)
+			{
+				degrees = -degrees;
+				reflected = !reflected;
+			}
+			degrees = fmod(degrees + a*180/M_PI, 360);
+			if (degrees < 0)
+				degrees += 360;
+			t.orientation = (float)(reflected ? (degrees == 0 ? -360 : -degrees) : degrees);
+		}
+		if (!isfinite(x) || !isfinite(y) || fabs(x) > WORLD_MAX || fabs(y) > WORLD_MAX)
+			return 0;
+		t.translation = LPoint_Set((long)round(x), (long)round(y));
+		return CreateTrackedInstance(cell, inst, t, LInstance_GetDelta(inst));
+	}
+
+	static int ChoosePlacementOutput(LCell cell, OutputLayerChoice *output)
+	{
+		LSelection sel;
+		for (sel = LSelection_GetList(); sel; sel = LSelection_GetNext(sel))
+		{
+			LObject obj = LSelection_GetObject(sel);
+			if (obj && LObject_GetShape(obj) != LObjInstance)
+				return ChooseLayerWithDefault(cell, 1, 1, output);
+		}
+		memset(output, 0, sizeof(*output));
+		return LSelection_GetList() != NULL;
+	}
+
+	void MirrorSelectionAcrossLine(void)
 	{
 		LCell cell = LCell_GetVisible();
 		OutputLayerChoice output;
-		if (!ChooseOutputLayer(cell, 1, &output))
+		if (!ChoosePlacementOutput(cell, &output))
 			return;
 
 		LDialogItem Dialog_Items[4] = {{"Mirror Center X Coordinate (um)", "0"},
@@ -81,8 +133,8 @@ module ArrayMacros
 		int keep;
 		if (LDialog_MultiLineInputBox("Mirror Objects By Point And Rad", Dialog_Items, 4))
 		{
-			xcoord = (long)(atof(Dialog_Items[0].value) * 1000); // get the xcoord
-			ycoord = (long)(atof(Dialog_Items[1].value) * 1000); // get the ycoord
+			xcoord = LFile_MicronsToIntU(LCell_GetFile(cell), atof(Dialog_Items[0].value)); // get the xcoord
+			ycoord = LFile_MicronsToIntU(LCell_GetFile(cell), atof(Dialog_Items[1].value)); // get the ycoord
 			rotate = atof(Dialog_Items[2].value);				 // get the rotate
 			keep = atoi(Dialog_Items[3].value);					 // get the keep
 		}
@@ -92,11 +144,20 @@ module ArrayMacros
 		}
 		double rad = rotate * M_PI / 180;
 		int counter = 0;
+		int failedInstances = 0;
 		LSelection selection = LSelection_GetList();
 		while (selection != NULL)
 		{
 			LObject selectedObject = LSelection_GetObject(selection);
 			selection = LSelection_GetNext(selection);
+			if (!selectedObject)
+				continue;
+			if (LObject_GetShape(selectedObject) == LObjInstance)
+			{
+				if (!CopyPlacedInstance(cell, LObject_GetInstance(selectedObject), xcoord, ycoord, rad, 2))
+					failedInstances++;
+				continue;
+			}
 			LLayer outputLayer = ResolveObjectOutputLayer(cell, &output, selectedObject);
 			if (outputLayer == NULL)
 				continue;
@@ -107,6 +168,7 @@ module ArrayMacros
 		}
 		LDisplay_Refresh();
 		ReportSkippedOutputLayers(&output);
+		if (failedInstances) LDialog_AlertBox("Some instances were locked, unsupported or could not be copied.");
 	}
 
 	LObject MirrorRectangle(LLayer outputLayer, LObject selectRect, LPoint mirrorPoint, double rad)
@@ -242,11 +304,11 @@ module ArrayMacros
 			DeleteMacroObject(Cell_Now, selectedObject);
 	}
 
-	void RotateSelectionAboutPoint()
+	void RotateSelectionAboutPoint(void)
 	{
 		LCell cell = LCell_GetVisible();
 		OutputLayerChoice output;
-		if (!ChooseOutputLayer(cell, 1, &output))
+		if (!ChoosePlacementOutput(cell, &output))
 			return;
 
 		LDialogItem Dialog_Items[4] = {{"Rotate Center X Coordinate (um)", "0"},
@@ -259,8 +321,8 @@ module ArrayMacros
 		int keep;
 		if (LDialog_MultiLineInputBox("Rotate Objects By Point", Dialog_Items, 4))
 		{
-			xcoord = (long)(atof(Dialog_Items[0].value) * 1000); // get the xcoord
-			ycoord = (long)(atof(Dialog_Items[1].value) * 1000); // get the ycoord
+			xcoord = LFile_MicronsToIntU(LCell_GetFile(cell), atof(Dialog_Items[0].value)); // get the xcoord
+			ycoord = LFile_MicronsToIntU(LCell_GetFile(cell), atof(Dialog_Items[1].value)); // get the ycoord
 			rotate = atof(Dialog_Items[2].value);				 // get the rotate
 			keep = atoi(Dialog_Items[3].value);					 // get the rotate
 		}
@@ -271,11 +333,20 @@ module ArrayMacros
 		double rad = rotate * M_PI / 180;
 
 		int counter = 0;
+		int failedInstances = 0;
 		LSelection selection = LSelection_GetList();
 		while (selection != NULL)
 		{
 			LObject selectedObject = LSelection_GetObject(selection);
 			selection = LSelection_GetNext(selection);
+			if (!selectedObject)
+				continue;
+			if (LObject_GetShape(selectedObject) == LObjInstance)
+			{
+				if (!CopyPlacedInstance(cell, LObject_GetInstance(selectedObject), xcoord, ycoord, rad, 1))
+					failedInstances++;
+				continue;
+			}
 			LLayer outputLayer = ResolveObjectOutputLayer(cell, &output, selectedObject);
 			if (outputLayer == NULL)
 				continue;
@@ -286,6 +357,7 @@ module ArrayMacros
 		}
 		LDisplay_Refresh();
 		ReportSkippedOutputLayers(&output);
+		if (failedInstances) LDialog_AlertBox("Some instances were locked, unsupported or could not be copied.");
 	}
 
 	LObject RotateRectangle(LLayer outputLayer, LObject selectRect, LPoint rotateCenter, double rad)
@@ -416,7 +488,7 @@ module ArrayMacros
 	}
 
 	/* Use the selected circle center as the origin of the polar array. */
-	void CreateRingArrayByAngle()
+	void CreateRingArrayByAngle(void)
 	{
 		LCell cell = LCell_GetVisible();
 		OutputLayerChoice output;
@@ -477,7 +549,7 @@ module ArrayMacros
 		LDisplay_Refresh();
 	}
 
-	void CreateRingArrayBySpacing()
+	void CreateRingArrayBySpacing(void)
 	{
 		LCell cell = LCell_GetVisible();
 		OutputLayerChoice output;
@@ -552,279 +624,184 @@ module ArrayMacros
 		LDisplay_Refresh();
 	}
 
-	/* Use the smaller selected object as the repeated circle and the larger object as the boundary. */
-	void FillShapeWithConcentricRings()
+	/* Identify the seed by type. Area is meaningful only for two circles,
+	   never for an instance wrapper. */
+	static int GetFillPair(LObject a, LObject b, LObject *seed, LObject *boundary)
 	{
-		LCell cell = LCell_GetVisible();
-		OutputLayerChoice output;
-		if (!ChooseOutputLayer(cell, 1, &output))
-			return;
-
-		LSelection selection = LSelection_GetList();
-		int selectedObjectNumber = CountSelectedObjects(selection);
-		if (selectedObjectNumber != 2)
+		if (!a || !b)
+			return 0;
+		LShapeType first = LObject_GetShape(a), second = LObject_GetShape(b);
+		if (first != LCircle && second != LCircle)
+			return 0;
+		if (first == LCircle && (second != LCircle || LCircle_GetRadius(a) <= LCircle_GetRadius(b)))
 		{
-			LDialog_AlertBox("Just Support 2 Object");
-			return;
-		}
-
-		LObject object1 = LSelection_GetObject(selection);
-		selection = LSelection_GetNext(selection);
-		LObject object2 = LSelection_GetObject(selection);
-
-		double area1 = LObject_Area(object1);
-		double area2 = LObject_Area(object2);
-
-		LObject smallerObject = area1 > area2 ? object2 : object1;
-		LObject biggerObject = area1 > area2 ? object1 : object2;
-
-		if (LObject_GetShape(smallerObject) != 1)
-		{
-			LDialog_AlertBox("Just Support Circle Object Array");
-			return;
-		}
-
-		LLayer outputLayer = ResolveObjectOutputLayer(cell, &output, smallerObject);
-		if (outputLayer == NULL)
-		{
-			ReportSkippedOutputLayers(&output);
-			return;
-		}
-
-		LDialogItem Dialog_Items[2] = {{"Array Edge Distance(um)", "1"},
-									   {"Array Start Dimension deg (0-360)", "0"}};
-		long distance;
-		double deg;
-		if (LDialog_MultiLineInputBox("Array In Object By Ring", Dialog_Items, 2))
-		{
-			distance = (long)(atof(Dialog_Items[0].value) * 1000); // get the distance
-			deg = atof(Dialog_Items[1].value);					   // get the deg
+			*seed = a;
+			*boundary = b;
 		}
 		else
 		{
-			return;
+			*seed = b;
+			*boundary = a;
 		}
-
-		double rad = deg * M_PI / 180;
-		LCell Cell_Now = LCell_GetVisible();
-		LFile File_Now = LCell_GetFile(Cell_Now);
-
-		long box[4];
-		box[0] = WORLD_MAX;	 // x0
-		box[1] = WORLD_MAX;	 // y0
-		box[2] = -WORLD_MAX; // x1
-		box[3] = -WORLD_MAX; // y1
-		AccumulateObjectBounds(biggerObject, box);
-		LPoint center = LCircle_GetCenter(smallerObject);
-		LCoord r = LCircle_GetRadius(smallerObject);
-		if (2 * r + distance <= 0)
-		{
-			LDialog_AlertBox("Value of 'distance' error");
-			return;
-		}
-		double distance1 = DistanceBetweenPoints(center, LPoint_Set(box[0], box[1])); // x0 y0
-		double distance2 = DistanceBetweenPoints(center, LPoint_Set(box[0], box[3])); // x0 y1
-		double distance3 = DistanceBetweenPoints(center, LPoint_Set(box[2], box[1])); // x1 y0
-		double distance4 = DistanceBetweenPoints(center, LPoint_Set(box[2], box[3])); // x1 y1
-
-		// long time long too big, convert to double to calculate
-		double radius_max = max(max(distance1, distance2), max(distance3, distance4));
-		// calculate how many ring need
-		int maxRingLayer = (int)(radius_max / (2 * r + distance));
-		int i, j;
-		for (i = 0; i < maxRingLayer; i++)
-		{
-			// calculate how many circle in one ring
-			double radius_ring = (i + 1) * (2 * r + distance);
-			int maxCircle = 2 * M_PI * radius_ring / (2 * r + distance);
-			double rad_offset = 2 * M_PI / maxCircle;
-			for (j = 0; j < maxCircle; j++)
-			{
-				int yOffset = (i + 1) * (2 * r + distance) * sin(rad + rad_offset * j);
-				int xOffset = (i + 1) * (2 * r + distance) * cos(rad + rad_offset * j);
-				long center_x = center.x + xOffset;
-				long center_y = center.y + yOffset;
-				LPoint centerOffset = LPoint_Set((long)center_x, (long)center_y);
-				if (LObject_DistanceToPoint(biggerObject, centerOffset, File_Now) < 0)
-					LCircle_New(Cell_Now, outputLayer, centerOffset, r);
-			}
-		}
-
-		LDisplay_Refresh();
+		LShapeType type = LObject_GetShape(*boundary);
+		return (type >= LBox && type <= LPie) || type == LObjInstance;
 	}
 
-	/* Generate staggered rows around the seed circle and keep centers inside the selected boundary. */
-	void FillShapeWithHexagonalArray()
+	typedef struct
 	{
-		LCell cell = LCell_GetVisible();
-		OutputLayerChoice output;
-		if (!ChooseOutputLayer(cell, 1, &output))
-			return;
+		LCell cell;
+		LLayer layer;
+		LPoint seed;
+		LCoord radius;
+		double pitch;
+		FillBoundary mask;
+		unsigned long long created;
+	} CircleFill;
 
+	static int PlaceFillCircle(CircleFill *fill, double x, double y)
+	{
+		x = round(x);
+		y = round(y);
+		if (fabs(x) > WORLD_MAX - fill->radius || fabs(y) > WORLD_MAX - fill->radius)
+			return 1;
+		LPoint point = LPoint_Set((long)x, (long)y);
+		if ((point.x == fill->seed.x && point.y == fill->seed.y) ||
+		    !InsideFillBoundary(&fill->mask, point))
+			return 1;
+		if (!LCircle_New(fill->cell, fill->layer, point, fill->radius))
+			return 0;
+		fill->created++;
+		return 1;
+	}
+
+	static int GenerateHexFill(CircleFill *fill, FillBounds box)
+	{
+		double rowPitch = fill->pitch * sqrt(3.0)/2;
+		int64_t first = (int64_t)ceil((box.y0-fill->seed.y-0.5)/rowPitch);
+		int64_t last = (int64_t)floor((box.y1-fill->seed.y+0.5)/rowPitch);
+		int64_t row, column;
+		for (row = first; row <= last; row++)
+		{
+			double y = fill->seed.y + row*rowPitch;
+			double origin = fill->seed.x + (row%2 ? fill->pitch/2 : 0);
+			int64_t left = (int64_t)ceil((box.x0-origin-0.5)/fill->pitch);
+			int64_t right = (int64_t)floor((box.x1-origin+0.5)/fill->pitch);
+			for (column = left; column <= right; column++)
+				if (!PlaceFillCircle(fill, origin + column*fill->pitch, y))
+					return 0;
+		}
+		return 1;
+	}
+
+	static int GenerateRingFill(CircleFill *fill, FillBounds box, double angle)
+	{
+		double x = fill->seed.x, y = fill->seed.y;
+		double dx = fmax(fabs(box.x0-x),fabs(box.x1-x));
+		double dy = fmax(fabs(box.y0-y),fabs(box.y1-y));
+		double nearX = fmax(0,fmax(box.x0-x,x-box.x1));
+		double nearY = fmax(0,fmax(box.y0-y,y-box.y1));
+		int64_t first = (int64_t)fmax(1,ceil((hypot(nearX,nearY)-1)/fill->pitch));
+		int64_t last = (int64_t)floor((hypot(dx,dy)+1)/fill->pitch);
+		/* When the seed is outside a small distant instance, enumerate only
+		   the angular interval subtended by a disk enclosing the mask. */
+		double cx = (box.x0+box.x1)/2-x, cy = (box.y0+box.y1)/2-y;
+		double reach = hypot(box.x1-box.x0,box.y1-box.y0)/2+1;
+		double distance = hypot(cx,cy), direction = atan2(cy,cx)-angle;
+		int64_t i,j;
+		for (i = first; i <= last; i++)
+		{
+			double radius = i*fill->pitch;
+			int64_t count = (int64_t)floor(2*M_PI*i);
+			double increment = 2*M_PI/count;
+			int64_t begin = 0, end = count-1;
+			if (distance > reach)
+			{
+				double span = asin(reach/distance);
+				begin = (int64_t)ceil((direction-span)/increment-1e-8);
+				end = (int64_t)floor((direction+span)/increment+1e-8);
+			}
+			for (j = begin; j <= end; j++)
+			{
+				double theta = angle + ((j%count+count)%count)*increment;
+				if (!PlaceFillCircle(fill, x + radius*cos(theta), y + radius*sin(theta)))
+					return 0;
+			}
+		}
+		return 1;
+	}
+
+	static void FillSelectedBoundary(int rings)
+	{
+		CircleFill fill = {0};
+		fill.cell = LCell_GetVisible();
 		LSelection selection = LSelection_GetList();
-		int selectedObjectNumber = CountSelectedObjects(selection);
-		if (selectedObjectNumber != 2)
+		LObject seed, boundary;
+		if (!fill.cell || CountSelectedObjects(selection) != 2 ||
+		    !GetFillPair(LSelection_GetObject(selection), LSelection_GetObject(LSelection_GetNext(selection)),
+		                 &seed, &boundary))
 		{
-			LDialog_AlertBox("Just Support 2 Object");
+			LDialog_AlertBox("Select one seed circle and one closed shape or cell instance.");
+			return;
+		}
+		LFile file = LCell_GetFile(fill.cell);
+		fill.seed = LCircle_GetCenter(seed);
+		fill.radius = LCircle_GetRadius(seed);
+		if (!OpenFillBoundary(&fill.mask, boundary, file))
+		{
+			if (fill.mask.error)
+				LDialog_AlertBox(fill.mask.error);
+			ReleaseFillBoundary(&fill.mask);
 			return;
 		}
 
-		LObject object1 = LSelection_GetObject(selection);
-		selection = LSelection_GetNext(selection);
-		LObject object2 = LSelection_GetObject(selection);
-
-		double area1 = LObject_Area(object1);
-		double area2 = LObject_Area(object2);
-
-		LObject smallerObject = area1 > area2 ? object2 : object1;
-		LObject biggerObject = area1 > area2 ? object1 : object2;
-
-		if (LObject_GetShape(smallerObject) != 1)
-		{
-			LDialog_AlertBox("Just Support Circle Object Array");
-			return;
-		}
-
-		LLayer outputLayer = ResolveObjectOutputLayer(cell, &output, smallerObject);
-		if (outputLayer == NULL)
+		OutputLayerChoice output;
+		if (!ChooseOutputLayer(fill.cell, 1, &output))
+			goto done;
+		fill.layer = ResolveObjectOutputLayer(fill.cell, &output, seed);
+		if (!fill.layer)
 		{
 			ReportSkippedOutputLayers(&output);
-			return;
+			goto done;
 		}
-
-		LDialogItem Dialog_Items[1] = {{"Array Edge Distance(um)", "1"}};
-		long distance;
-		double deg = 60;
-		if (LDialog_MultiLineInputBox("Hexagon Properties", Dialog_Items, 1))
+		LDialogItem params[] = {{"Array Edge Distance(um)", "1"}, {"Start angle (deg)", "0"}};
+		if (!LDialog_MultiLineInputBox(rings ? "Concentric fill" : "Hexagonal fill",params,rings ? 2 : 1))
+			goto done;
+		char *end;
+		double gap = strtod(params[0].value,&end);
+		if (end == params[0].value || *end || !isfinite(gap) || fabs(gap) > LFile_IntUtoMicrons(file,WORLD_MAX))
 		{
-			distance = (long)(atof(Dialog_Items[0].value) * 1000); // get the distance
+			LDialog_AlertBox("Invalid edge spacing.");
+			goto done;
 		}
-		else
+		fill.pitch = 2.0*fill.radius + LFile_MicronsToIntU(file,gap);
+		double angle = rings ? strtod(params[1].value,&end) : 0;
+		if (fill.pitch <= 0 || !isfinite(angle) || (rings && (end == params[1].value || *end)))
 		{
-			return;
+			LDialog_AlertBox("Enter a valid angle and a positive center pitch.");
+			goto done;
 		}
-		double rad = deg * M_PI / 180;
-		LCell Cell_Now = LCell_GetVisible();
-		LFile File_Now = LCell_GetFile(Cell_Now);
-
-		long box[4];
-		box[0] = WORLD_MAX;	 // x0
-		box[1] = WORLD_MAX;	 // y0
-		box[2] = -WORLD_MAX; // x1
-		box[3] = -WORLD_MAX; // y1
-		AccumulateObjectBounds(biggerObject, box);
-		LPoint center = LCircle_GetCenter(smallerObject);
-		LCoord r = LCircle_GetRadius(smallerObject);
-		if (2 * r + distance <= 0)
+		FillBounds box = fill.mask.root.bounds;
+		box.x0 = fmax(-WORLD_MAX,box.x0);
+		box.y0 = fmax(-WORLD_MAX,box.y0);
+		box.x1 = fmin(WORLD_MAX,box.x1);
+		box.y1 = fmin(WORLD_MAX,box.y1);
+		if (box.x0 > box.x1 || box.y0 > box.y1)
 		{
-			LDialog_AlertBox("Value of 'distance' error");
-			return;
+			LDialog_AlertBox("Boundary outside the design coordinate range.");
+			goto done;
 		}
-		// phase 1 + +
-		int n = 0;
-		double yOffset = 0;
-		double xOffset = 0;
-		while (center.y + n * (2 * r + distance) + yOffset < box[3])
-		{
-			int m = 0;
-			while (center.x + m * (2 * r + distance) + xOffset < box[2])
-			{
-				if (n == 0 && m == 0)
-				{
-					m++;
-					continue;
-				}
-				long center_x = center.x + m * (2 * r + distance) + xOffset;
-				long center_y = center.y + n * (2 * r + distance) + yOffset;
-				LPoint centerOffset = LPoint_Set((long)center_x, (long)center_y);
-				if (LObject_DistanceToPoint(biggerObject, centerOffset, File_Now) < 0)
-				{
-					LCircle_New(Cell_Now, outputLayer, centerOffset, r);
-				}
-				m++;
-			}
-			n++;
-			yOffset = (2 * r + distance) * (sin(rad) - 1) * n;
-			xOffset = (2 * r + distance) * cos(rad) * (n % 2);
-		}
-		// phase 2 + -
-		n = 1;
-		xOffset = 0;
-		yOffset = (2 * r + distance) * (sin(rad) - 1) * n;
-		while (center.y - (n * (2 * r + distance) + yOffset) > box[1])
-		{
-			int m = 0;
-			xOffset = (2 * r + distance) * cos(rad) * (n % 2);
-			while (center.x + m * (2 * r + distance) + xOffset < box[2])
-			{
-				long center_x = center.x + m * (2 * r + distance) + xOffset;
-				long center_y = center.y - (n * (2 * r + distance) + yOffset);
-				LPoint centerOffset = LPoint_Set((long)center_x, (long)center_y);
-				if (LObject_DistanceToPoint(biggerObject, centerOffset, File_Now) < 0)
-				{
-					LCircle_New(Cell_Now, outputLayer, centerOffset, r);
-				}
-				m++;
-			}
-			n++;
-			yOffset = (2 * r + distance) * (sin(rad) - 1) * n;
-		}
-		// phase 3 - -
-		n = 0;
-		xOffset = 0;
-		yOffset = (2 * r + distance) * (sin(rad) - 1) * n;
-		while (center.y - (n * (2 * r + distance) + yOffset) > box[1])
-		{
-			int m = 0;
-			xOffset = (2 * r + distance) * cos(rad) * (n % 2);
-			while (center.x - (m * (2 * r + distance) + xOffset) > box[0])
-			{
-				if (n % 2 == 0 && m == 0)
-				{
-					m++;
-					continue;
-				}
-				long center_x = center.x - (m * (2 * r + distance) + xOffset);
-				long center_y = center.y - (n * (2 * r + distance) + yOffset);
-				LPoint centerOffset = LPoint_Set((long)center_x, (long)center_y);
-				if (LObject_DistanceToPoint(biggerObject, centerOffset, File_Now) < 0)
-				{
-					LCircle_New(Cell_Now, outputLayer, centerOffset, r);
-				}
-				m++;
-			}
-			n++;
-			yOffset = (2 * r + distance) * (sin(rad) - 1) * n;
-		}
-		// phase 4 - +
-		n = 1;
-		xOffset = 0;
-		yOffset = (2 * r + distance) * (sin(rad) - 1) * n;
-		while (center.y + n * (2 * r + distance) + yOffset < box[3])
-		{
-			int m = 0;
-			xOffset = (2 * r + distance) * cos(rad) * (n % 2);
-			while (center.x - (m * (2 * r + distance) + xOffset) > box[0])
-			{
-				if (n % 2 == 0 && m == 0)
-				{
-					m++;
-					continue;
-				}
-				long center_x = center.x - (m * (2 * r + distance) + xOffset);
-				long center_y = center.y + n * (2 * r + distance) + yOffset;
-				LPoint centerOffset = LPoint_Set((long)center_x, (long)center_y);
-				if (LObject_DistanceToPoint(biggerObject, centerOffset, File_Now) < 0)
-				{
-					LCircle_New(Cell_Now, outputLayer, centerOffset, r);
-				}
-				m++;
-			}
-			n++;
-			yOffset = (2 * r + distance) * (sin(rad) - 1) * n;
-		}
+		int ok = rings ? GenerateRingFill(&fill,box,fmod(angle,360)*M_PI/180) : GenerateHexFill(&fill,box);
 		LDisplay_Refresh();
+		if (!ok)
+			LDialog_AlertBox("Circle creation stopped. Use Undo Last Macro to remove any partial result.");
+		else if (!fill.created)
+			LDialog_AlertBox("No additional circle centers inside this boundary at the chosen pitch.");
+	done:
+		ReleaseFillBoundary(&fill.mask);
 	}
+
+	void FillShapeWithConcentricRings(void) { FillSelectedBoundary(1); }
+	void FillShapeWithHexagonalArray(void) { FillSelectedBoundary(0); }
 
 	int CountSelectedObjects(LSelection selection)
 	{
@@ -837,11 +814,11 @@ module ArrayMacros
 		return counter;
 	}
 
-	void CreateLinearArrayByEdgeSpacing()
+	void CreateLinearArrayByEdgeSpacing(void)
 	{
 		LCell cell = LCell_GetVisible();
 		OutputLayerChoice output;
-		if (!ChooseOutputLayer(cell, 1, &output))
+		if (!ChoosePlacementOutput(cell, &output))
 			return;
 
 		LDialogItem Dialog_Items[3] = {{"Array Edge Distance(um)", "1"},
@@ -852,7 +829,7 @@ module ArrayMacros
 		double deg;
 		if (LDialog_MultiLineInputBox("Array By Edge Distance One Dimension", Dialog_Items, 3))
 		{
-			distance = (long)(atof(Dialog_Items[0].value) * 1000); // get the distance
+			distance = LFile_MicronsToIntU(LCell_GetFile(cell), atof(Dialog_Items[0].value)); // get the distance
 			arrayNumber = atoi(Dialog_Items[1].value);			   // get the arrayNumber
 			deg = atof(Dialog_Items[2].value);					   // get the deg
 		}
@@ -861,7 +838,7 @@ module ArrayMacros
 			return;
 		}
 
-		if ((distance >= 0 || arrayNumber > 1) || (deg >= 0 && deg <= 360))
+		if (arrayNumber > 1 && isfinite(deg))
 		{
 			CopySelectionByEdgeSpacing(cell, &output, arrayNumber, distance, deg);
 		}
@@ -873,12 +850,31 @@ module ArrayMacros
 	void CopySelectionByEdgeSpacing(LCell cell, OutputLayerChoice *output, int arrayNumber, long distance, double deg)
 	{
 
-		int counter = 0;
+		int counter = 0, failures = 0;
 		LSelection selection = LSelection_GetList();
 		while (selection != NULL)
 		{
 			LObject selectedObject = LSelection_GetObject(selection);
 			selection = LSelection_GetNext(selection);
+			if (!selectedObject)
+				continue;
+			if (LObject_GetShape(selectedObject) == LObjInstance)
+			{
+				LInstance inst = LObject_GetInstance(selectedObject);
+				if (!inst) { failures++; continue; }
+				LRect box = LInstance_GetMbb(inst);
+				double angle = deg*M_PI/180, c = cos(angle), s = sin(angle);
+				double pitch = fabs(c)*(box.x1-box.x0) + fabs(s)*(box.y1-box.y0) + distance;
+				double xOffset = pitch*c, yOffset = pitch*s;
+				int k;
+				for (k = 1; k < arrayNumber; k++)
+					if (!CopyPlacedInstance(cell, inst, k*xOffset, k*yOffset, 0, 0))
+					{
+						failures++;
+						break;
+					}
+				continue;
+			}
 			LLayer outputLayer = ResolveObjectOutputLayer(cell, output, selectedObject);
 			if (outputLayer == NULL)
 				continue;
@@ -896,6 +892,7 @@ module ArrayMacros
 				counter++;
 			}
 		}
+		if (failures) LDialog_AlertBox("Some instance arrays could not be completed.");
 	}
 
 	/* Convert an edge-to-edge gap to a translation along the requested direction. */
@@ -948,11 +945,11 @@ module ArrayMacros
 		//
 	}
 
-	void CreateLinearArrayByOffset()
+	void CreateLinearArrayByOffset(void)
 	{
 		LCell cell = LCell_GetVisible();
 		OutputLayerChoice output;
-		if (!ChooseOutputLayer(cell, 1, &output))
+		if (!ChoosePlacementOutput(cell, &output))
 			return;
 
 		LDialogItem Dialog_Items[3] = {{"Array Center Distance(um)", "1"},
@@ -963,7 +960,7 @@ module ArrayMacros
 		double deg;
 		if (LDialog_MultiLineInputBox("Array By Offset One Dimension", Dialog_Items, 3))
 		{
-			distance = (long)(atof(Dialog_Items[0].value) * 1000); // get the distance
+			distance = LFile_MicronsToIntU(LCell_GetFile(cell), atof(Dialog_Items[0].value)); // get the distance
 			arrayNumber = atoi(Dialog_Items[1].value);			   // get the arrayNumber
 			deg = atof(Dialog_Items[2].value);					   // get the deg
 		}
@@ -972,7 +969,7 @@ module ArrayMacros
 			return;
 		}
 
-		if ((distance >= 0 || arrayNumber > 1) || (deg >= 0 && deg <= 360))
+		if (arrayNumber > 1 && isfinite(deg))
 		{
 			double rad = deg * M_PI / 180;
 			double xOffset = distance * cos(rad);
@@ -986,12 +983,26 @@ module ArrayMacros
 
 	void CopySelectionByOffset(LCell cell, OutputLayerChoice *output, int arrayNumber, double xOffset, double yOffset)
 	{
-		int counter = 0;
+		int counter = 0, failures = 0;
 		LSelection selection = LSelection_GetList();
 		while (selection != NULL)
 		{
 			LObject selectedObject = LSelection_GetObject(selection);
 			selection = LSelection_GetNext(selection);
+			if (!selectedObject)
+				continue;
+			if (LObject_GetShape(selectedObject) == LObjInstance)
+			{
+				LInstance inst = LObject_GetInstance(selectedObject);
+				int k;
+				for (k = 1; k < arrayNumber; k++)
+					if (!CopyPlacedInstance(cell, inst, k*xOffset, k*yOffset, 0, 0))
+					{
+						failures++;
+						break;
+					}
+				continue;
+			}
 			LLayer outputLayer = ResolveObjectOutputLayer(cell, output, selectedObject);
 			if (outputLayer == NULL)
 				continue;
@@ -1002,6 +1013,7 @@ module ArrayMacros
 			}
 			counter++;
 		}
+		if (failures) LDialog_AlertBox("Some instance arrays could not be completed.");
 	}
 
 	LObject CopyRectangle(LLayer outputLayer, LObject originObject, long xOffset, long yOffset)
@@ -1166,7 +1178,7 @@ module ArrayMacros
 		case 4: // LTorus
 		{
 			LTorusParams pParams;
-			if (LTorus_GetParams(selectedObject, &pParams) != NULL)
+			if (LTorus_GetParams(selectedObject, &pParams) == LStatusOK)
 			{
 				box[0] = pParams.ptCenter.x - pParams.nOuterRadius;
 				box[1] = pParams.ptCenter.y - pParams.nOuterRadius;
@@ -1178,7 +1190,7 @@ module ArrayMacros
 		case 5: // LPie
 		{
 			LPieParams pParams;
-			if (LPie_GetParams(selectedObject, &pParams) != NULL)
+			if (LPie_GetParams(selectedObject, &pParams) == LStatusOK)
 			{
 				box[0] = pParams.ptCenter.x - pParams.nRadius;
 				box[1] = pParams.ptCenter.y - pParams.nRadius;
@@ -1191,11 +1203,6 @@ module ArrayMacros
 			break;
 		}
 		//
-	}
-
-	double DistanceBetweenPoints(LPoint point1, LPoint point2)
-	{
-		return sqrt((double)(point1.x - point2.x) * (double)(point1.x - point2.x) + (double)(point1.y - point2.y) * (point1.y - point2.y));
 	}
 
 	double CalculatePolarAngle(LPoint p1, LPoint p2)
@@ -1253,113 +1260,67 @@ module ArrayMacros
 		return LPoint_Set(mirrorx, mirrory);
 	}
 
-	void CopySelectionByRadialOffset()
+	static void RadialCopies(int absolute)
 	{
 		LCell cell = LCell_GetVisible();
 		OutputLayerChoice output;
-		if (!ChooseOutputLayer(cell, 1, &output))
+		if (!ChoosePlacementOutput(cell, &output))
 			return;
-
-		LDialogItem Dialog_Items[3] = {{"Offset (um) (Inf)", "0"},
-									   {"Center Coord X (um)", "0"},
-									   {"Center Coord Y (um)", "0"}};
-		double offset;
-		double center_x, center_y;
-		int keep;
-		if (LDialog_MultiLineInputBox("Scale Selected Object", Dialog_Items, 3))
+		LDialogItem params[] = {{"Distance (um)", "0"}, {"Center X (um)", "0"}, {"Center Y (um)", "0"}};
+		if (!LDialog_MultiLineInputBox(absolute ? "Copy to radius" : "Copy by signed radial offset", params, 3))
+			return;
+		double unit = LFile_IntUtoMicrons(LCell_GetFile(cell), 1);
+		double distance = atof(params[0].value)/unit;
+		double cx = atof(params[1].value)/unit, cy = atof(params[2].value)/unit;
+		if (!isfinite(distance) || !isfinite(cx) || !isfinite(cy) || (absolute && distance < 0) ||
+		    fabs(distance) > WORLD_MAX || fabs(cx) > WORLD_MAX || fabs(cy) > WORLD_MAX)
 		{
-			offset = (double)(atof(Dialog_Items[0].value)); // get the Scale Factor
-			center_x = (double)(atof(Dialog_Items[1].value));
-			center_y = (double)(atof(Dialog_Items[2].value));
-		}
-		else
-		{
+			LDialog_AlertBox("Invalid distance or center.");
 			return;
 		}
-		LSelection selection = LSelection_GetList();
-		while (selection != NULL)
+		int skipped = 0;
+		LSelection item = LSelection_GetList();
+		while (item)
 		{
-			LObject selectedObject = LSelection_GetObject(selection);
-			selection = LSelection_GetNext(selection);
-			LLayer outputLayer = ResolveObjectOutputLayer(cell, &output, selectedObject);
-			if (outputLayer == NULL)
+			LObject obj = LSelection_GetObject(item);
+			item = LSelection_GetNext(item);
+			if (!obj)
 				continue;
-			LPoint polygonCenter = LPoint_Set((long)(center_x * 1000), (long)(center_y * 1000));
-			long box[4];
-			box[0] = WORLD_MAX;	 // x0
-			box[1] = WORLD_MAX;	 // y0
-			box[2] = -WORLD_MAX; // x1
-			box[3] = -WORLD_MAX; // y1
-			AccumulateObjectBounds(selectedObject, box);
-			// calculate object center (box)
-			long objectCenterX = (box[2] + box[0]) / 2;
-			long objectCenterY = (box[3] + box[1]) / 2;
-			long vectoryX = objectCenterX - (long)(center_x * 1000);
-			long vectoryY = objectCenterY - (long)(center_y * 1000);
-			double angle = atan2(vectoryY, vectoryX);
-			long xOffset = cos(angle) * offset * 1000;
-			long yOffset = sin(angle) * offset * 1000;
-			CopyObject(outputLayer, selectedObject, xOffset, yOffset);
-
+			LInstance inst = LObject_GetShape(obj) == LObjInstance ? LObject_GetInstance(obj) : NULL;
+			if (!inst && (LObject_GetShape(obj) > LPie || LObject_GetShape(obj) == LWire))
+			{
+				skipped++;
+				continue;
+			}
+			LRect bounds = inst ? LInstance_GetMbb(inst) : LObject_GetMbb(obj);
+			double x = (bounds.x0 + bounds.x1)/2.0 - cx, y = (bounds.y0 + bounds.y1)/2.0 - cy;
+			double length = hypot(x,y), amount = absolute ? distance-length : distance;
+			/* Match the original +X convention at the reference point. */
+			double dx = length ? x*amount/length : amount;
+			double dy = length ? y*amount/length : 0;
+			if (bounds.x0+dx < -WORLD_MAX || bounds.x1+dx > WORLD_MAX ||
+			    bounds.y0+dy < -WORLD_MAX || bounds.y1+dy > WORLD_MAX)
+			{
+				skipped++;
+				continue;
+			}
+			if (inst)
+				skipped += !CopyPlacedInstance(cell, inst, dx, dy, 0, 0);
+			else
+			{
+				LLayer layer = ResolveObjectOutputLayer(cell, &output, obj);
+				if (layer && !CopyObject(layer, obj, (long)round(dx), (long)round(dy)))
+					skipped++;
+			}
 		}
 		LDisplay_Refresh();
 		ReportSkippedOutputLayers(&output);
+		if (skipped)
+			LDialog_AlertBox("Some items were unsupported, locked or out of range.");
 	}
 
-	/* Preserve each object bearing while placing its center at the requested distance from the origin. */
-	void CopySelectionToRadius()
-	{
-		LCell cell = LCell_GetVisible();
-		OutputLayerChoice output;
-		if (!ChooseOutputLayer(cell, 1, &output))
-			return;
-
-		LDialogItem Dialog_Items[3] = {{"Radius (um) (Inf)", "0"},
-									   {"Center Coord X (um)", "0"},
-									   {"Center Coord Y (um)", "0"}};
-		double radius;
-		double center_x, center_y;
-		int keep;
-		if (LDialog_MultiLineInputBox("Scale Selected Object", Dialog_Items, 3))
-		{
-			radius = (double)(atof(Dialog_Items[0].value)); // get the Scale Factor
-			center_x = (double)(atof(Dialog_Items[1].value));
-			center_y = (double)(atof(Dialog_Items[2].value));
-		}
-		else
-		{
-			return;
-		}
-		LSelection selection = LSelection_GetList();
-		while (selection != NULL)
-		{
-			LObject selectedObject = LSelection_GetObject(selection);
-			selection = LSelection_GetNext(selection);
-			LLayer outputLayer = ResolveObjectOutputLayer(cell, &output, selectedObject);
-			if (outputLayer == NULL)
-				continue;
-			LPoint polygonCenter = LPoint_Set((long)(center_x * 1000), (long)(center_y * 1000));
-			long box[4];
-			box[0] = WORLD_MAX;	 // x0
-			box[1] = WORLD_MAX;	 // y0
-			box[2] = -WORLD_MAX; // x1
-			box[3] = -WORLD_MAX; // y1
-			AccumulateObjectBounds(selectedObject, box);
-			// calculate object center (box)
-			long objectCenterX = (box[2] + box[0]) / 2;
-			long objectCenterY = (box[3] + box[1]) / 2;
-			long vectoryX = objectCenterX - (long)(center_x * 1000);
-			long vectoryY = objectCenterY - (long)(center_y * 1000);
-			double distanceToCenter = sqrt(1.0 * vectoryX * vectoryX + 1.0 * vectoryY * vectoryY);
-			double angle = atan2(vectoryY, vectoryX);
-			long xOffset = cos(angle) * (radius * 1000 - distanceToCenter);
-			long yOffset = sin(angle) * (radius * 1000 - distanceToCenter);
-			CopyObject(outputLayer, selectedObject, xOffset, yOffset);
-
-		}
-		LDisplay_Refresh();
-		ReportSkippedOutputLayers(&output);
-	}
+	void CopySelectionByRadialOffset(void) { RadialCopies(0); }
+	void CopySelectionToRadius(void) { RadialCopies(1); }
 
 	DEFINE_UNDOABLE_MACRO(UndoableCreateRingArrayBySpacing, CreateRingArrayBySpacing, "Ring Array by Spacing")
 	DEFINE_UNDOABLE_MACRO(UndoableCreateRingArrayByAngle, CreateRingArrayByAngle, "Ring Array by Angle")
@@ -1372,20 +1333,50 @@ module ArrayMacros
 	DEFINE_UNDOABLE_MACRO(UndoableCopySelectionByRadialOffset, CopySelectionByRadialOffset, "Copy by Radial Offset")
 	DEFINE_UNDOABLE_MACRO(UndoableCopySelectionToRadius, CopySelectionToRadius, "Copy to Radius")
 
-	void RegisterArrayMacros(void)
-	{
-		// LMacro_BindToMenu( const char* menu, const char* macro_desc, const char* function_name );
-		LMacro_Register("ArrayByRingSetDistance_func", "UndoableCreateRingArrayBySpacing");
-		LMacro_Register("ArrayByRingSetRad_func", "UndoableCreateRingArrayByAngle");
-		LMacro_Register("ArrayByOffsetOneDimension_func", "UndoableCreateLinearArrayByOffset");
-		LMacro_Register("ArrayByEdgeDistanceOneDimension_func", "UndoableCreateLinearArrayByEdgeSpacing");
-		LMacro_Register("ArrayInObjectByDistanceHexagon_func", "UndoableFillShapeWithHexagonalArray");
-		LMacro_Register("ArrayInObjectByRing_func", "UndoableFillShapeWithConcentricRings");
-		LMacro_Register("RotateObjectsByPoint_func", "UndoableRotateSelectionAboutPoint");
-		LMacro_Register("MirrorObjectsByPointAndRad_func", "UndoableMirrorSelectionAcrossLine");
-		LMacro_Register("Diffusion_Selected_Object_ByOffset_func", "UndoableCopySelectionByRadialOffset");
-		LMacro_Register("Diffusion_Selected_Object_ByRadius_func", "UndoableCopySelectionToRadius");
-	}
+    void ArrayMenu(void)
+    {
+        const char *choices[] = {"Ring by edge spacing", "Ring by angle", "Linear by pitch", "Linear by edge spacing", "Hexagonal fill", "Concentric fill"};
+        switch (LDialog_PickList("Array", choices, 6, 0))
+        {
+        case 0: UndoableCreateRingArrayBySpacing(); break;
+        case 1: UndoableCreateRingArrayByAngle(); break;
+        case 2: UndoableCreateLinearArrayByOffset(); break;
+        case 3: UndoableCreateLinearArrayByEdgeSpacing(); break;
+        case 4: UndoableFillShapeWithHexagonalArray(); break;
+        case 5: UndoableFillShapeWithConcentricRings(); break;
+        }
+    }
+
+    void TransformMenu(void)
+    {
+        const char *choices[] = {"Rotate", "Mirror", "Radial offset", "Place at radius"};
+        switch (LDialog_PickList("Transform copies", choices, 4, 0))
+        {
+        case 0: UndoableRotateSelectionAboutPoint(); break;
+        case 1: UndoableMirrorSelectionAcrossLine(); break;
+        case 2: UndoableCopySelectionByRadialOffset(); break;
+        case 3: UndoableCopySelectionToRadius(); break;
+        }
+    }
+
+    void RegisterArrayMacros(void)
+    {
+#if LEDIT_LEGACY_MENU
+        LMacro_Register("ArrayByRingSetDistance_func", "UndoableCreateRingArrayBySpacing");
+        LMacro_Register("ArrayByRingSetRad_func", "UndoableCreateRingArrayByAngle");
+        LMacro_Register("ArrayByOffsetOneDimension_func", "UndoableCreateLinearArrayByOffset");
+        LMacro_Register("ArrayByEdgeDistanceOneDimension_func", "UndoableCreateLinearArrayByEdgeSpacing");
+        LMacro_Register("ArrayInObjectByDistanceHexagon_func", "UndoableFillShapeWithHexagonalArray");
+        LMacro_Register("ArrayInObjectByRing_func", "UndoableFillShapeWithConcentricRings");
+        LMacro_Register("RotateObjectsByPoint_func", "UndoableRotateSelectionAboutPoint");
+        LMacro_Register("MirrorObjectsByPointAndRad_func", "UndoableMirrorSelectionAcrossLine");
+        LMacro_Register("Diffusion_Selected_Object_ByOffset_func", "UndoableCopySelectionByRadialOffset");
+        LMacro_Register("Diffusion_Selected_Object_ByRadius_func", "UndoableCopySelectionToRadius");
+#else
+        LMacro_Register("Create_Array_func", "ArrayMenu");
+        LMacro_Register("Transform_Selection_func", "TransformMenu");
+#endif
+    }
 } /* End of ArrayMacros. */
 
 RegisterArrayMacros();

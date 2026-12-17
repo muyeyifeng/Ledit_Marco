@@ -317,8 +317,12 @@ module ShapeConversionMacros
 
     void RegisterShapeConversionMacros(void)
     {
+#if LEDIT_LEGACY_MENU
         LMacro_Register("Approximate_Circle_func", "UndoableConvertSelectionToCircles");
         LMacro_Register("Approximate_Circle_Sample_func", "UndoableConvertSelectionToCirclesLegacy");
+#else
+        LMacro_Register("Approximate_Circle_func", "UndoableConvertSelectionToCircles");
+#endif
         LMacro_Register("Conversion_To_Polygon_func", "UndoableConvertCirclesToRegularPolygons");
         LMacro_Register("Conversion_To_Rounded_Hexagon_func", "UndoableConvertCirclesToRoundedHexagons");
         LMacro_Register("Round_Selected_Corners_func", "UndoableRoundSelectedCorners");

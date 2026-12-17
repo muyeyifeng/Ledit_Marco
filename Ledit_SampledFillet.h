@@ -157,6 +157,8 @@ typedef struct
 void SimplifyFilletSamples(LayoutOutline *outline, double tolerance)
 {
     int count = outline->count;
+    if (count < 4)
+        return;
     unsigned char *keep = calloc(count, sizeof(*keep));
     FilletSampleSpan *stack = malloc((size_t)count * sizeof(*stack));
     if (keep == NULL || stack == NULL)
@@ -166,29 +168,45 @@ void SimplifyFilletSamples(LayoutOutline *outline, double tolerance)
         return;
     }
 
-    int split = 1, i;
-    for (i = 2; i < count; i++)
+    /* Pick extremes instead of locking the arbitrary closing vertex. */
+    int first = 0, split = 0, i;
+    for (i = 1; i < count; i++)
     {
-        if (OutlineDistance(outline->points[0], outline->points[i]) >
-            OutlineDistance(outline->points[0], outline->points[split]))
-            split = i;
+        DPoint p = outline->points[i], a = outline->points[first];
+        if (p.x < a.x || (p.x == a.x && p.y < a.y))
+            first = i;
     }
-
+    double maximum = 0;
+    for (i = 0; i < count; i++)
+    {
+        double d = OutlineDistance(outline->points[first], outline->points[i]);
+        if (d > maximum)
+        {
+            maximum = d;
+            split = i;
+        }
+    }
+    if (first > split)
+    {
+        int tmp = first;
+        first = split;
+        split = tmp;
+    }
     int pending = 0;
-    stack[pending++] = (FilletSampleSpan){0, split};
-    stack[pending++] = (FilletSampleSpan){split, count};
-    keep[0] = keep[split] = 1;
+    stack[pending++] = (FilletSampleSpan){first, split};
+    stack[pending++] = (FilletSampleSpan){split, count + first};
+    keep[first] = keep[split] = 1;
     while (pending > 0)
     {
         FilletSampleSpan span = stack[--pending];
-        DPoint start = outline->points[span.first];
+        DPoint start = outline->points[span.first % count];
         DPoint line = OutlineSubtract(outline->points[span.last % count], start);
         double lengthSquared = OutlineDot(line, line);
         double maxError = tolerance;
         int furthest = -1;
         for (i = span.first + 1; i < span.last; i++)
         {
-            DPoint delta = OutlineSubtract(outline->points[i], start);
+            DPoint delta = OutlineSubtract(outline->points[i % count], start);
             double fraction = lengthSquared > 0 ?
                               fmax(0, fmin(1, OutlineDot(delta, line) / lengthSquared)) : 0;
             double error = hypot(delta.x - fraction * line.x, delta.y - fraction * line.y);
@@ -200,7 +218,7 @@ void SimplifyFilletSamples(LayoutOutline *outline, double tolerance)
         }
         if (furthest >= 0)
         {
-            keep[furthest] = 1;
+            keep[furthest % count] = 1;
             stack[pending++] = (FilletSampleSpan){span.first, furthest};
             stack[pending++] = (FilletSampleSpan){furthest, span.last};
         }
@@ -233,7 +251,7 @@ double RoundSampledFilletCorners(const LayoutOutline *source, LayoutOutline *out
     double applied = 0;
     if (!CopyFilletSamples(source, &working))
         goto cleanup;
-    SimplifyFilletSamples(&working, 1.5);
+    SimplifyFilletSamples(&working, 1.0);
     ThinFilletSamples(&working, minStep);
     double side = RollingOrientation(&working);
     double clearance = requested - RollingTolerance(requested, step);

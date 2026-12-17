@@ -237,6 +237,12 @@ module AlignmentMacros
 	{
 		LCell Cell_Now = LCell_GetVisible();
 		LShapeType selectedShapeType = LObject_GetShape(selectedObject);
+		if (selectedShapeType == LObjInstance)
+		{
+			if ((xOffset || yOffset) && !MoveTrackedInstance(Cell_Now, LObject_GetInstance(selectedObject), xOffset, yOffset) && activeMacroUndo)
+				activeMacroUndo->skipped++;
+			return;
+		}
 		if (selectedShapeType < LBox || selectedShapeType > LPie ||
 		    (xOffset == 0 && yOffset == 0) || !RecordMacroObjectEdit(Cell_Now, selectedObject))
 			return;
@@ -326,6 +332,18 @@ module AlignmentMacros
 	{
 		LShapeType selectedShapeType = LObject_GetShape(selectedObject);
 		// Function for selectedObject exmple get the left xcoord
+		if (selectedShapeType == LObjInstance)
+		{
+			LInstance inst = LObject_GetInstance(selectedObject);
+			if (!inst)
+				return;
+			LRect r = LInstance_GetMbb(inst);
+			if (r.x0 < *xLeft) *xLeft = r.x0;
+			if (r.x1 > *xRight) *xRight = r.x1;
+			if (r.y0 < *yBottom) *yBottom = r.y0;
+			if (r.y1 > *yTop) *yTop = r.y1;
+			return;
+		}
 		switch (selectedShapeType)
 		{
 		case 0: // LBox

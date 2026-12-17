@@ -5,6 +5,11 @@
 #include <limits.h>
 #include <time.h>
 
+/* Set to 1 to restore individual command names for existing shortcuts. */
+#ifndef LEDIT_LEGACY_MENU
+#define LEDIT_LEGACY_MENU 0
+#endif
+
 #define MACRO_UNDO_JOURNAL "LeditMacroUndoJournalV1"
 #define MACRO_UNDO_ARCHIVE "LeditUndoStep"
 #define MACRO_UNDO_TARGET "LeditMacroUndoTargetV1"
@@ -16,7 +21,9 @@ typedef enum
     UndoChangedObject,
     UndoDeletedObject,
     UndoDeletedInstance,
-    UndoCompletedEntry
+    UndoCompletedEntry,
+    UndoCreatedInstance,
+    UndoMovedInstance
 } MacroUndoKind;
 
 typedef struct
@@ -288,9 +295,24 @@ static void MacroUndoArchiveName(char *name, size_t size, uint64_t token)
              (unsigned int)(token >> 32), (unsigned int)token);
 }
 
+/* Preserve the original journal identity across managed depth prefixes. */
+#define DEPTH_NAME_PROPERTY "LeditDepthNameV1"
+typedef struct { char base[MAX_CELL_NAME], assigned[MAX_CELL_NAME]; } DepthName;
+
+static int ReadDepthName(LCell cell, DepthName *tag)
+{
+    return LEntity_GetPropertyValueSize((LEntity)cell, DEPTH_NAME_PROPERTY) == sizeof(*tag) &&
+           LEntity_GetPropertyValue((LEntity)cell, DEPTH_NAME_PROPERTY, tag, sizeof(*tag)) == LStatusOK &&
+           tag->base[0] && !tag->base[MAX_CELL_NAME-1] && !tag->assigned[MAX_CELL_NAME-1];
+}
+
 static void ReadMacroUndoOwner(LCell cell, MacroUndoHeader *header)
 {
     LCell_GetName(cell, header->cell, sizeof(header->cell));
+    header->cell[MAX_CELL_NAME-1] = 0;
+    DepthName tag;
+    if (ReadDepthName(cell, &tag) && !strcmp(tag.assigned, header->cell))
+        strcpy(header->cell, tag.base);
     LCell_GetViewName(cell, header->view, sizeof(header->view));
     LCell_GetLibName(cell, header->library, sizeof(header->library));
     header->cell[sizeof(header->cell) - 1] = '\0';
@@ -487,6 +509,8 @@ static int CaptureMacroUndoInventory(LCell cell, MacroUndoInventory *inventory)
         LObject object;
         for (object = LObject_GetList(cell, layer); object != NULL; object = LObject_GetNext(object))
         {
+            if (LObject_GetShape(object) == LObjInstance)
+                continue;
             if (inventory->count == inventory->capacity)
             {
                 size_t capacity = inventory->capacity ? inventory->capacity * 2 : 128;
@@ -560,6 +584,86 @@ static int CollectMacroUndoChanges(MacroUndoRun *run, const MacroUndoInventory *
             return 0;
     }
     return 1;
+}
+
+/* Instance targets have no layer. Use a separate tag per undo step so
+   moving an earlier copy does not invalidate its creation record. */
+static void InstanceStepKey(char *key, uint64_t token)
+{
+    snprintf(key, 40, "LeditInst%08x%08x", (unsigned int)(token >> 32), (unsigned int)token);
+}
+
+static uint64_t InstanceSignature(LInstance instance)
+{
+    LTransform_Ex99 t = LInstance_GetTransform_Ex99(instance);
+    uint64_t hash = HashUndoPoint(UINT64_C(14695981039346656037), t.translation);
+    hash = HashUndoBytes(hash, &t.orientation, sizeof(t.orientation));
+    hash = HashUndoBytes(hash, &t.magnification.num, sizeof(t.magnification.num));
+    hash = HashUndoBytes(hash, &t.magnification.denom, sizeof(t.magnification.denom));
+    hash = HashUndoPoint(hash, LInstance_GetRepeatCount(instance));
+    hash = HashUndoPoint(hash, LInstance_GetDelta(instance));
+    MacroUndoHeader owner = {0};
+    ReadMacroUndoOwner(LInstance_GetCell(instance), &owner);
+    return HashUndoBytes(hash, owner.cell, strlen(owner.cell));
+}
+
+static int TrackInstanceChange(LInstance instance, const LPoint *original)
+{
+    MacroUndoRun *run = activeMacroUndo;
+    if (!run || !instance || !LInstance_GetCell(instance))
+        return 0;
+    MacroUndoEntry entry = {0};
+    entry.id = run->count + 1;
+    entry.kind = original ? UndoMovedInstance : UndoCreatedInstance;
+    entry.fingerprint = InstanceSignature(instance);
+    if (original)
+    {
+        entry.layerFingerprint = (uint64_t)(uint32_t)original->x;
+        entry.backupFingerprint = (uint64_t)(uint32_t)original->y;
+    }
+    char key[40];
+    InstanceStepKey(key, run->header.token);
+    if (!AppendPendingMacroUndo(run, NULL, entry))
+        return 0;
+    if (WriteMacroUndoTag((LEntity)instance, key, run->header.token, entry.id) != LStatusOK)
+    {
+        run->count--;
+        return 0;
+    }
+    return 1;
+}
+
+static int MoveTrackedInstance(LCell cell, LInstance inst, long dx, long dy)
+{
+    if (!inst || LInstance_GetLock(inst))
+        return 0;
+    LTransform_Ex99 t = LInstance_GetTransform_Ex99(inst);
+    LPoint old = t.translation, repeat = LInstance_GetRepeatCount(inst), delta = LInstance_GetDelta(inst);
+    int64_t x = (int64_t)old.x + dx, y = (int64_t)old.y + dy;
+    if (x < -WORLD_MAX || x > WORLD_MAX || y < -WORLD_MAX || y > WORLD_MAX)
+        return 0;
+    t.translation = LPoint_Set((long)x, (long)y);
+    if (LInstance_Set_Ex99(cell, inst, t, repeat, delta) != LStatusOK)
+        return 0;
+    if (TrackInstanceChange(inst, &old))
+        return 1;
+    t.translation = old;
+    if (LInstance_Set_Ex99(cell, inst, t, repeat, delta) != LStatusOK)
+        LDialog_AlertBox("Could not undo an unrecorded instance move.");
+    return 0;
+}
+
+static int CreateTrackedInstance(LCell cell, LInstance source, LTransform_Ex99 t, LPoint delta)
+{
+    LInstance inst = LInstance_New_Ex99(cell, LInstance_GetCell(source), t,
+                                        LInstance_GetRepeatCount(source), delta);
+    if (!inst)
+        return 0;
+    if (TrackInstanceChange(inst, NULL))
+        return 1;
+    if (LInstance_Delete(cell, inst) != LStatusOK)
+        LDialog_AlertBox("An unrecorded instance could not be removed.");
+    return 0;
 }
 
 static int PublishMacroUndo(MacroUndoRun *run, const MacroUndoHeader *previous)
@@ -696,7 +800,7 @@ typedef struct
 {
     LLayer layer;
     LObject target, backup, restored;
-    LInstance backupInstance, restoredInstance;
+    LInstance backupInstance, restoredInstance, liveInstance;
 } ResolvedMacroUndoEntry;
 
 static int AssignUndoHandles(const MacroUndoInventory *objects, const MacroUndoHeader *journal,
@@ -748,6 +852,19 @@ static int ResolveLastMacroUndo(LCell cell, LCell backup, const MacroUndoHeader 
             entry->backupInstance = instance;
         }
     }
+    char key[40];
+    InstanceStepKey(key, journal->token);
+    LInstance liveInst;
+    for (liveInst = LInstance_GetList(cell); valid && liveInst; liveInst = LInstance_GetNext(liveInst))
+    {
+        MacroUndoTag tag;
+        if (!ReadMacroUndoTag((LEntity)liveInst, key, &tag) || tag.token != journal->token ||
+            !tag.id || tag.id > journal->count)
+            continue;
+        ResolvedMacroUndoEntry *slot = &resolved[tag.id - 1];
+        valid = slot->liveInstance == NULL;
+        slot->liveInstance = liveInst;
+    }
     free(saved.objects);
     free(live.objects);
 
@@ -760,6 +877,13 @@ static int ResolveLastMacroUndo(LCell cell, LCell backup, const MacroUndoHeader 
             return 0;
         if (entry->kind == UndoCompletedEntry)
             continue;
+        if (entry->kind == UndoCreatedInstance || entry->kind == UndoMovedInstance)
+        {
+            valid = item->liveInstance && !LInstance_GetLock(item->liveInstance) &&
+                    LInstance_GetCell(item->liveInstance) &&
+                    InstanceSignature(item->liveInstance) == entry->fingerprint;
+            continue;
+        }
         if (entry->kind == UndoDeletedInstance)
         {
             valid = item->backupInstance != NULL;
@@ -906,7 +1030,29 @@ static void UndoLastMacroInCell(void)
     unsigned int i, failed = 0;
     for (i = 0; i < journal->count; i++)
     {
-        if ((entries[i].kind == UndoCreatedObject || entries[i].kind == UndoChangedObject) &&
+        if (entries[i].kind == UndoCreatedInstance || entries[i].kind == UndoMovedInstance)
+        {
+            LInstance inst = resolved[i].liveInstance;
+            LStatus status;
+            if (entries[i].kind == UndoCreatedInstance)
+                status = LInstance_Delete(cell, inst);
+            else
+            {
+                LTransform_Ex99 t = LInstance_GetTransform_Ex99(inst);
+                t.translation = LPoint_Set((int32_t)entries[i].layerFingerprint,
+                                           (int32_t)entries[i].backupFingerprint);
+                status = LInstance_Set_Ex99(cell, inst, t, LInstance_GetRepeatCount(inst), LInstance_GetDelta(inst));
+                char key[40];
+                InstanceStepKey(key, journal->token);
+                if (status == LStatusOK)
+                    LEntity_DeleteProperty((LEntity)inst, key);
+            }
+            if (status == LStatusOK)
+                entries[i].kind = UndoCompletedEntry;
+            else
+                failed++;
+        }
+        else if ((entries[i].kind == UndoCreatedObject || entries[i].kind == UndoChangedObject) &&
             LObject_Delete(cell, resolved[i].target) != LStatusOK)
         {
             RemoveStagedMacroUndo(cell, &resolved[i]);

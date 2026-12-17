@@ -17,7 +17,7 @@ static int OutputLayerIsWritable(LLayer layer)
 }
 
 /* The source-layer option is offered only for commands with a source per result. */
-static int ChooseOutputLayer(LCell cell, int allowSourceLayer, OutputLayerChoice *choice)
+static int ChooseLayerWithDefault(LCell cell, int allowSourceLayer, int sourceDefault, OutputLayerChoice *choice)
 {
     choice->fixedLayer = NULL;
     choice->useSourceLayer = 0;
@@ -73,7 +73,7 @@ static int ChooseOutputLayer(LCell cell, int allowSourceLayer, OutputLayerChoice
 
         if (count > firstFixedLayer)
         {
-            int picked = LDialog_PickList("Output layer", options, count, defaultIndex);
+            int picked = LDialog_PickList("Output layer", options, count, sourceDefault && allowSourceLayer ? 0 : defaultIndex);
             if (picked >= 0 && picked < count)
             {
                 choice->useSourceLayer = picked < firstFixedLayer;
@@ -92,6 +92,11 @@ static int ChooseOutputLayer(LCell cell, int allowSourceLayer, OutputLayerChoice
     free(names);
     free(layers);
     return chosen;
+}
+
+static int ChooseOutputLayer(LCell cell, int allowSourceLayer, OutputLayerChoice *choice)
+{
+    return ChooseLayerWithDefault(cell, allowSourceLayer, 0, choice);
 }
 
 /* Commands that combine sources or draw new geometry need a single explicit layer. */

@@ -23,6 +23,7 @@ source += outline[outline.index("typedef struct"):outline.index("int ReadLayoutO
 source += outline[outline.index("void FreeLayoutOutline"):outline.index("int ReadLayoutDistance")]
 source += fillet[fillet.index("#define ROUNDED_MAX_TURN"):fillet.index("LObject WriteRoundedOutline")]
 source += fillet[fillet.index("void PreserveTessellatedFillets"):fillet.index("#define FILLET_SOURCE_PROPERTY")]
+source += fillet[fillet.index("double FilletEdgeLength("):fillet.index("typedef enum\n{\n    RoundCreated")]
 source += """
 void check(DPoint *points, int n, double r, int expected)
 {
@@ -48,8 +49,100 @@ void check(DPoint *points, int n, double r, int expected)
     }
 }
 
+/* Check that a successful output actually retained and rounded the lobe.
+   Measure in the local coordinates of the input, independently of RollingFit. */
+int failures = 0;
+void checkPeak(DPoint *points, int n, double r, double peak)
+{
+    double step = 10 + sqrt(2.0);
+    for (int trial = 0; trial < 48; trial++)
+    {
+        LayoutOutline input = {0}, output = {0};
+        double angle = (trial % 24) * M_PI / 48, c = cos(angle), s = sin(angle);
+        for (int i = 0; i < n; i++)
+        {
+            int index = (trial + (trial % 2 ? n-i : i)) % n;
+            DPoint p = points[index];
+            double x = c*p.x - s*p.y, y = s*p.x + c*p.y;
+            if (trial >= 24)
+            {
+                x = round(x);
+                y = round(y);
+            }
+            assert(OutlineAppend(&input, OutlinePoint(x,y)));
+        }
+        DPoint original[12];
+        memcpy(original, input.points, n * sizeof(DPoint));
+        double applied = 0;
+        if (!RoundFilletContour(&input, &output, r, 10, step, &applied))
+        {
+            fprintf(stderr, "failed peak=%g radius=%g trial=%d\\n", peak, r, trial);
+            failures++;
+            FreeLayoutOutline(&input);
+            FreeLayoutOutline(&output);
+            continue;
+        }
+        assert(input.count == n && memcmp(original, input.points, n * sizeof(DPoint)) == 0);
+        assert(ValidateRoundedOutline(&output, 10, 0));
+        assert(RollingFit(&output, r, step));
+        double extreme = 0;
+        for (int i = 0; i < output.count; i++)
+        {
+            DPoint q = output.points[i];
+            double x = c*q.x + s*q.y, y = -s*q.x + c*q.y;
+            if (fabs(x - 2000) < 600 && y < 600)
+                extreme = peak < 0 ? fmin(extreme, y) : fmax(extreme, y);
+        }
+        assert(extreme/peak > 0.05 && extreme/peak < 0.995);
+        FreeLayoutOutline(&input);
+        FreeLayoutOutline(&output);
+    }
+}
+
 int main(void)
 {
+    LayoutOutline legacy = {0};
+    DPoint recovered;
+    assert(OutlineAppend(&legacy, OutlinePoint(-500,-100)));
+    assert(OutlineAppendArc(&legacy, OutlinePoint(0,0), 100, -M_PI/2, M_PI/2, 20, 0, 1));
+    int right = legacy.count - 1;
+    assert(OutlineAppend(&legacy, OutlinePoint(100,500)));
+    assert(InferFilletCorner(&legacy, 0, right, right-1, 24, &recovered));
+    legacy.points[4].y -= 15;
+    assert(!InferFilletCorner(&legacy, 0, right, right-1, 24, &recovered));
+    FreeLayoutOutline(&legacy);
+
+    LayoutOutline chain = {0};
+    DPoint nearGrid[] = {{0.6,0.6},{10.4,0.6},{10.4,10.4},{0.6,10.4}};
+    for (int i = 0; i < 4; i++)
+        assert(OutlineAppend(&chain, nearGrid[i]));
+    assert(SnapShortFilletChords(&chain, 10));
+    for (int i = 0; i < 4; i++)
+        assert(FilletEdgeLength(&chain, i) >= 10);
+    FreeLayoutOutline(&chain);
+    DPoint tooth[] = {{0,0},{1900,0},{2000,-150},{2100,0},{4000,0},{4000,2000},{0,2000}};
+    DPoint low[] = {{0,0},{1900,0},{2000,-50},{2100,0},{4000,0},{4000,2000},{0,2000}};
+    DPoint notch[] = {{0,0},{1800,0},{2000,300},{2200,0},{4000,0},{4000,2000},{0,2000}};
+    DPoint tiny[] = {{0,0},{1980,0},{2000,80},{2020,0},{4000,0},{4000,2000},{0,2000}};
+    DPoint cap[] = {{0,0},{1950,0},{1950,-300},{2000,-450},{2050,-300},{2050,0},
+                    {4000,0},{4000,2000},{0,2000}};
+    checkPeak(tooth,7,500,-150);
+    checkPeak(low,7,500,-50);
+    checkPeak(notch,7,500,300);
+    checkPeak(tiny,7,16,80);
+    checkPeak(cap,9,300,-450);
+    DPoint pair[] = {{0,0},{1900,0},{2000,-150},{2100,0},{4800,0},{5000,300},
+                     {5200,0},{7000,0},{7000,2000},{0,2000}};
+    check(pair,10,500,1);
+    DPoint jitter[] = {{800,1},{1200,0},{1900,0},{2000,-50},{2100,0},{4000,0},
+                       {4000,2000},{0,2000},{0,0},{500,-1}};
+    LayoutOutline noisy = {0}, clean = {0};
+    for (int i = 0; i < 10; i++)
+        assert(OutlineAppend(&noisy, jitter[i]));
+    assert(PrepareFilletContour(&noisy, &clean));
+    assert(noisy.count == 10 && clean.count == 7);
+    FreeLayoutOutline(&noisy);
+    FreeLayoutOutline(&clean);
     DPoint box[] = {{0,0},{4000,0},{4000,2000},{0,2000}};
     DPoint bevel[] = {{0,0},{3985,0},{4000,15},{4000,2000},{0,2000}};
     DPoint shallow[] = {{0,0},{2000,-300},{4000,0},{4000,2000},{0,2000}};
@@ -105,6 +198,7 @@ int main(void)
     assert(ValidateRoundedOutline(&crescent, 10, 0));
     assert(RollingFit(&crescent, 500, step));
     FreeLayoutOutline(&crescent);
+    assert(!failures);
     puts("rolling fillet checks passed");
     return 0;
 }
