@@ -3,6 +3,8 @@
 #ifndef LEDIT_EXPERIMENTAL_AH_H
 #define LEDIT_EXPERIMENTAL_AH_H
 
+#include "Ledit_AHCutFillet.h"
+
 typedef struct {
     LObject *v;
     int n, capacity;
@@ -23,7 +25,7 @@ typedef struct {
     AHAnchor *helpers;
     int helperCount;
     double pitch, radius, corner, minimum, step, scale;
-    int rows, width, diagonal, review, p2Review, middleFits, minimumFits;
+    int rows, width, diagonal, review, p2Review, fits[AHTierCount], recovered;
     LayoutOutline die, limit, exclusion;
     AHSet clip, outside, quarter, flap[3];
 } AHBuild;
@@ -303,13 +305,47 @@ int AHNear(AHSet *mask, LRect box)
     return 0;
 }
 
-/* Always retry the original cut fragment, never a previous approximation. */
+int AHFilletFragment(AHBuild *b, int part, AHSet *flap, LObject *object)
+{
+    LayoutOutline input={0},output={0};
+    LayoutOutline *masks=flap->n ? calloc(flap->n,sizeof(*masks)) : NULL;
+    int i,count=0,status=-1;
+    double radii[AHTierCount];
+    AHFilletRadii(b->corner,b->minimum,radii);
+    LRect box=LObject_GetMbb(*object);
+    if (flap->n && !masks) return -1;
+    if (!ReadLayoutOutline(*object,&input,0,0.5,0)) goto done;
+    CloseLayoutOutline(&input);
+    if (input.count<3) { status=0; goto done; }
+    for (i=0;i<flap->n;i++) {
+        LRect r=LObject_GetMbb(flap->v[i]);
+        if (box.x0>r.x1 || box.x1<r.x0 || box.y0>r.y1 || box.y1<r.y0) continue;
+        LayoutOutline *mask=&masks[count++];
+        if (!ReadLayoutOutline(flap->v[i],mask,0,0.5,0)) goto done;
+        CloseLayoutOutline(mask);
+    }
+    status=AHLocalFillets(&input,part==AHP2 || part==AHInside ? NULL : &b->limit,
+                          masks,count,radii,b->step,&output,b->fits);
+    if (!status) {
+        status=AHRecoverFillets(&input,radii,b->step,&output,b->fits);
+        if (status==1) b->recovered++;
+    }
+    if (status==1) {
+        *object=WriteRoundedOutline(b->cells[AHWork],b->guide,&output);
+        if (!*object) status=-1;
+    }
+done:
+    for (i=0;i<count;i++) FreeLayoutOutline(&masks[i]);
+    free(masks);
+    FreeLayoutOutline(&input);
+    FreeLayoutOutline(&output);
+    return status;
+}
+
 int AHFinish(AHBuild *b, int part, AHSet *cut, AHSet *plain, AHSet *flap)
 {
     int i;
-    LCell work=b->cells[AHWork];
     double fullArea=part!=AHP2 && cut->n ? fabs(LObject_Area(cut->v[0])) : 0;
-    double radii[3]={b->corner,(b->corner+b->minimum)/2,b->minimum};
     /* The bridge positions provide P2 clearance. Only DRIE and Flap
        are cutting masks for AH, never the P2 offset or symmetry axes. */
     if (part!=AHP2 && part!=AHInside &&
@@ -332,21 +368,9 @@ int AHFinish(AHBuild *b, int part, AHSet *cut, AHSet *plain, AHSet *flap)
         /* Bounding-box candidates include intact hexagons. A boolean cut
            can only reduce the area of a disjoint array member. */
         if (part==AHP2 ? intersects : fullArea<=0 || fabs(LObject_Area(o))<fullArea) {
-            int tier;
-            for (tier=0;tier<3;tier++) {
-                if (tier && radii[tier]==radii[tier-1]) continue;
-                LObject rounded=NULL;
-                double applied=0;
-                RoundedPolygonResult result=CreateRoundedPolygon(work,b->guide,o,radii[tier],b->step,&rounded,&applied);
-                if (result==RoundWriteFailed) return 0;
-                if (result!=RoundCreated && result!=RoundSameGeometry) continue;
-                if (applied>0 && applied<radii[tier]) continue;
-                if (result==RoundCreated) o=rounded;
-                if (tier==1) b->middleFits++;
-                if (tier==2) b->minimumFits++;
-                break;
-            }
-            if (tier==3) {
+            int fit=AHFilletFragment(b,part,flap,&o);
+            if (fit<0) return 0;
+            if (!fit) {
                 if (part!=AHP2) {
                     if (!LObject_Copy(b->cells[AHReview],b->guide,o)) return 0;
                     b->review++;
@@ -485,8 +509,8 @@ void BuildAHQuarter(void)
     AHBuild b={0};
     LDialogItem fields[]={
         {"DRIE cell (118/0)","0_DRIE"},{"Flap cell (50/0), optional",""},
-        {"Linear scale (%)","80"},{"Center pitch (um)","15.8"},{"Hole gap (um)","4.4"},
-        {"Corner radius (um)","4"},{"Minimum corner radius (um)","2"},{"DRIE inset (um)","5"},
+        {"Linear scale (%)","80"},{"Center pitch (um)","36.5"},{"Hole gap (um)","4.6"},
+        {"Corner radius (um)","8"},{"Minimum corner radius (um)","1.85"},{"DRIE inset (um)","2.8"},
         {"Symmetry center X (um)","725"},{"Symmetry center Y (um)","725"}
     };
     if (!LDialog_MultiLineInputBox("Experimental upper right AH quarter",fields,10)) return;
@@ -553,9 +577,9 @@ void BuildAHQuarter(void)
     FreeLayoutOutline(&b.exclusion);
     if (ok) {
         snprintf(message,sizeof(message),
-                 "XAH%d_Quarter and XAH%d_Guides. Mirror origin (um): %.6f, %.6f.\nMid / min fits: %d / %d. AH moved to XAH%d_Review: %d. P2 unrounded: %d. Cleanup failures: %d.",
+                 "XAH%d_Quarter and XAH%d_Guides. Mirror origin (um): %.6f, %.6f.\nFits by radius (max to min): %d / %d / %d / %d / %d. Recovered polygons: %d. AH moved to XAH%d_Review: %d. P2 unrounded: %d. Cleanup failures: %d.",
                  run,run,LFile_IntUtoMicrons(file,b.origin.x),LFile_IntUtoMicrons(file,b.origin.y),
-                 b.middleFits,b.minimumFits,run,b.review,b.p2Review,failed);
+                 b.fits[0],b.fits[1],b.fits[2],b.fits[3],b.fits[4],b.recovered,run,b.review,b.p2Review,failed);
     } else snprintf(message,sizeof(message),"XAH%d: %s Cleanup failures: %d.",run,error,failed);
     LDialog_AlertBox(message);
 }

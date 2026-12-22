@@ -2,6 +2,7 @@
 #define LEDIT_SAMPLED_FILLET_H
 
 #define FILLET_SUPPORT_JOIN 2
+#define FILLET_SUPPORT_FLAT 3
 
 typedef struct
 {
@@ -41,6 +42,11 @@ int CollectFilletSupports(const LayoutOutline *outline, int tip, int direction,
                                  length, distance};
         supports[used++] = support;
 
+        /* A cut through a rounded corner can consume the rest of that
+           arc and land on the adjoining flat. Stop before the next arc. */
+        if (outline->smooth[next]==FILLET_SUPPORT_FLAT &&
+            length>OutlineDistance(outline->points[next],
+                                   outline->points[(next+direction+count)%count])) break;
         if (outline->smooth[next] == FILLET_SUPPORT_JOIN ||
             (!CanExtendFilletSide(outline, next) && FilletTurnAt(outline, next) * signedRadius <= 0))
             break;
@@ -53,6 +59,49 @@ int CollectFilletSupports(const LayoutOutline *outline, int tip, int direction,
 double SampledArcStep(double radius, double step, double sweep)
 {
     return fmax(step, fmin(SampledFilletChord(radius, step), 2 * radius * sin(fabs(sweep) / 2) * 0.999));
+}
+
+/* The offset of a sampled concave bend includes an arc around the shared
+   vertex. A line-line intersection can miss both finite chords there.
+   Intersect the other offset line with that arc, checking the normal cone
+   of the vertex so the disk does not cross either adjacent chord. */
+void TryVertexFillet(const LayoutOutline *s, FilletSupport a, FilletSupport b,
+                     int incomingVertex, double signedRadius, double step, SampledFillet *best)
+{
+    FilletSupport line=incomingVertex ? b : a;
+    int index=incomingVertex ? (a.edge+1)%s->count : b.edge;
+    DPoint p=s->points[index];
+    DPoint before=OutlineSubtract(p,s->points[(index+s->count-1)%s->count]);
+    DPoint after=OutlineSubtract(s->points[(index+1)%s->count],p);
+    if (OutlineCross(before,after)*signedRadius>=0) return;
+    DPoint delta=OutlineSubtract(p,line.offsetOrigin);
+    double radius=fabs(signedRadius),normal=OutlineCross(line.direction,delta);
+    double disc=radius*radius-normal*normal;
+    if (disc<0) return;
+    int sign;
+    for (sign=-1;sign<=1;sign+=2) {
+        double t=OutlineDot(delta,line.direction)+sign*sqrt(disc);
+        if (t<0 || t>line.length) continue;
+        DPoint center=OutlinePoint(line.offsetOrigin.x+t*line.direction.x,
+                                   line.offsetOrigin.y+t*line.direction.y);
+        DPoint d=OutlineSubtract(center,p);
+        if (OutlineDot(d,before)<0 || OutlineDot(d,after)>0) continue;
+        DPoint tangent=OutlinePoint(d.y/signedRadius,-d.x/signedRadius);
+        DPoint u=incomingVertex ? tangent : line.direction;
+        DPoint v=incomingVertex ? line.direction : tangent;
+        double sweep=atan2(OutlineCross(u,v),OutlineDot(u,v));
+        if (sweep*signedRadius<=0) continue;
+        double cost=a.distanceFromTip+b.distanceFromTip+(incomingVertex ? t : line.length-t);
+        if (cost>=best->cost) continue;
+        int segments=OutlineArcSegments(radius,sweep,SampledArcStep(radius,step,sweep),0);
+        if (!segments || fabs(sweep)/segments>0.85*ROUNDED_MAX_TURN) continue;
+        best->incomingEdge=a.edge;
+        best->outgoingEdge=b.edge;
+        best->center=center;
+        best->startAngle=atan2(-u.x*signedRadius,u.y*signedRadius);
+        best->sweep=sweep;
+        best->cost=cost;
+    }
 }
 
 int FindSampledFillet(const LayoutOutline *outline, int tip, double radius, double step,
@@ -106,6 +155,14 @@ int FindSampledFillet(const LayoutOutline *outline, int tip, double radius, doub
             best->startAngle = atan2(-a.direction.x * signedRadius, a.direction.y * signedRadius);
             best->sweep = sweep;
             best->cost = cost;
+        }
+    }
+    if (best->cost==HUGE_VAL) {
+        for (i=0;i<incomingCount;i++) for (j=0;j<outgoingCount;j++) {
+            FilletSupport a=incoming[i],b=outgoing[j];
+            if (a.span+b.span>=outline->count) break;
+            if (i) TryVertexFillet(outline,a,b,1,signedRadius,step,best);
+            if (j) TryVertexFillet(outline,a,b,0,signedRadius,step,best);
         }
     }
     return best->cost != HUGE_VAL;
