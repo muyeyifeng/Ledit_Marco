@@ -1,5 +1,5 @@
 /*
- * Find the center of a group of selected circles and place a marker circle there.
+ * Place marker circles at individual or combined shape centroids.
  *
  * Copyright (c) 2024 muyeyifeng
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -24,194 +24,147 @@ module ShapeCenterMacros
 #include "Ledit_MacroUndo.h"
 #include "Ledit_OutputLayer.h"
 
-    void SwapPoints(LPoint * a, LPoint * b);
-    double DistanceBetweenPoints(LPoint p1, LPoint p2);
-    int ComparePointsByPolarAngle(const void *a, const void *b);
-    LPoint CalculatePolygonCentroid(LPoint * points, int n);
-    int CountSelectedObjects(LSelection selection);
-    bool ReadSelectedCircleCenters(LSelection selection, LPoint * centerPoints);
-    void DrawCircleAtSelectionCenter(void);
-    void RegisterShapeCenterMacros(void);
+#include <limits.h>
+#include "Ledit_Outline.h"
 
-    LPoint globalReferencePoint; // global
-
-    void SwapPoints(LPoint * a, LPoint * b)
+    /* Keep the layout's vertex order, including concave edges. Translate
+       before taking cross products to avoid cancellation far from zero. */
+    int ShapeMoments(const DPoint *points, int count, DPoint *center, double *area)
     {
-        LPoint temp = *a;
-        *a = *b;
-        *b = temp;
-    }
-
-    double DistanceBetweenPoints(LPoint p1, LPoint p2)
-    {
-        return sqrt((p1.x - p2.x) * (p1.x - p2.x) + (p1.y - p2.y) * (p1.y - p2.y));
-    }
-
-    // Order points by polar angle around the common reference.
-    int ComparePointsByPolarAngle(const void *a, const void *b)
-    {
-        LPoint *p1 = (LPoint *)a;
-        LPoint *p2 = (LPoint *)b;
-
-        long x1 = p1->x - globalReferencePoint.x;
-        long y1 = p1->y - globalReferencePoint.y;
-        long x2 = p2->x - globalReferencePoint.x;
-        long y2 = p2->y - globalReferencePoint.y;
-
-        double angle1 = atan2(y1, x1);
-        double angle2 = atan2(y2, x2);
-        // Break ties by distance from the reference point.
-        if (angle1 == angle2)
-        {
-            double distance1 = hypot(x1, y1);
-            double distance2 = hypot(x2, y2);
-            return (distance1 < distance2) ? -1 : 1;
-        }
-
-        // Compare polar angles
-        return (angle1 < angle2) ? -1 : 1;
-    }
-
-    // Calculate the centroid coordinates of a convex polygon
-    LPoint CalculatePolygonCentroid(LPoint * points, int n)
-    {
-        // Find the bottom and leftmost point as the pole
-        int minIndex = 0;
+        if (count<3) return 0;
+        double sum=0, x=0, y=0;
         int i;
-        for (i = 1; i < n; i++)
-        {
-            if (points[i].y < points[minIndex].y || (points[i].y == points[minIndex].y && points[i].x < points[minIndex].x))
-            {
-                minIndex = i;
-            }
+        for (i=1;i<count-1;i++) {
+            DPoint a=OutlineSubtract(points[i],points[0]);
+            DPoint b=OutlineSubtract(points[i+1],points[0]);
+            double cross=OutlineCross(a,b);
+            sum+=cross;
+            x+=(a.x+b.x)*cross;
+            y+=(a.y+b.y)*cross;
         }
-
-        SwapPoints(&points[0], &points[minIndex]);
-
-        globalReferencePoint = points[0];
-
-        // Sort by polar angle
-        qsort(&points[1], n - 1, sizeof(LPoint), ComparePointsByPolarAngle);
-
-        double cx = 0.0, cy = 0.0;
-        double totalArea = 0.0;
-        double pot = 0.0;
-        // Traverse each pair of adjacent points
-        for (i = 0; i < n; i++)
-        {
-            int next = (i + 1) % n;
-
-            long x1 = points[i].x - points[0].x;
-            long y1 = points[i].y - points[0].y;
-            long x2 = points[next].x - points[0].x;
-            long y2 = points[next].y - points[0].y;
-
-            // Calculate the cross product
-            double crossProduct = x1 * y2 - x2 * y1;
-
-            // Update centroid coordinates and total area
-            cx += (x1 + x2) * crossProduct;
-            cy += (y1 + y2) * crossProduct;
-            totalArea += crossProduct;
-        }
-
-        if (totalArea == 0)
-        {
-            return LPoint_Set(0, 0);
-        }
-
-        // Calculate centroid coordinates
-        cx /= (3 * totalArea);
-        cy /= (3 * totalArea);
-
-        // Return centroid coordinates
-        LPoint centroid = LPoint_Set((long)(cx + points[0].x), (long)(cy + points[0].y));
-        return centroid;
+        if (!isfinite(sum) || fabs(sum)<1e-9) return 0;
+        *center=OutlinePoint(points[0].x+x/(3*sum),points[0].y+y/(3*sum));
+        *area=fabs(sum)/2;
+        return fabs(center->x)<=WORLD_MAX && fabs(center->y)<=WORLD_MAX;
     }
 
-    int CountSelectedObjects(LSelection selection)
+    void AddAreaCenter(DPoint *group, double *total, DPoint center, double area)
     {
-        int counter = 0;
-        while (selection != NULL)
-        {
-            selection = LSelection_GetNext(selection);
-            counter++;
-        }
-        return counter;
+        *total+=area;
+        group->x+=(center.x-group->x)*(area/(*total));
+        group->y+=(center.y-group->y)*(area/(*total));
     }
 
-    bool ReadSelectedCircleCenters(LSelection selection, LPoint * centerPoints)
+    int ReadShapeCenter(LObject object, DPoint *center, double *area)
     {
-        int i = 0;
-        while (selection != NULL)
-        {
-            LObject object1 = LSelection_GetObject(selection);
-            LPoint center = LCircle_GetCenter(object1);
-            centerPoints[i] = center;
-            if (LObject_GetShape(object1) != 1)
-            {
-                return false;
+        if (!object) return 0;
+        LShapeType shape=LObject_GetShape(object);
+        if (shape==LCircle) {
+            LPoint p=LCircle_GetCenter(object);
+            double r=LCircle_GetRadius(object);
+            *center=OutlinePoint(p.x,p.y);
+            *area=M_PI*r*r;
+            return r>0;
+        }
+        if (shape!=LPolygon && shape!=LBox) return 0;
+        LayoutOutline outline={0};
+        int ok=ReadLayoutOutline(object,&outline,0,0.1,0);
+        CloseLayoutOutline(&outline);
+        ok=ok && ShapeMoments(outline.points,outline.count,center,area);
+        FreeLayoutOutline(&outline);
+        return ok;
+    }
+
+    /* Legacy all-circle mode uses the polygon of centers, not disk areas. */
+    DPoint centerPole;
+
+    int CompareCenterAngles(const void *a, const void *b)
+    {
+        DPoint p=OutlineSubtract(*(const DPoint *)a,centerPole);
+        DPoint q=OutlineSubtract(*(const DPoint *)b,centerPole);
+        double angle=atan2(p.y,p.x)-atan2(q.y,q.x);
+        if (!angle) angle=OutlineDot(p,p)-OutlineDot(q,q);
+        return (angle>0)-(angle<0);
+    }
+
+    DPoint CircleGroupCenter(DPoint *points, int n)
+    {
+        int i,pole=0;
+        DPoint mean=OutlinePoint(0,0),center;
+        double area;
+        for (i=0;i<n;i++) {
+            mean.x+=points[i].x;
+            mean.y+=points[i].y;
+            if (points[i].y<points[pole].y ||
+                (points[i].y==points[pole].y && points[i].x<points[pole].x)) pole=i;
+        }
+        centerPole=points[pole];
+        qsort(points,n,sizeof(*points),CompareCenterAngles);
+        if (ShapeMoments(points,n,&center,&area)) return center;
+        return OutlinePoint(mean.x/n,mean.y/n);
+    }
+
+    void DrawCircleAtSelectionCenter(void)
+    {
+        LCell cell=LCell_GetVisible();
+        LSelection item;
+        int n=0,allCircles=1;
+        for (item=LSelection_GetList();item;item=LSelection_GetNext(item)) n++;
+        if (!n) {
+            LDialog_AlertBox("Select polygons, boxes or circles.");
+            return;
+        }
+        DPoint *points=malloc(n*sizeof(*points));
+        if (!points) {
+            LDialog_AlertBox("Cannot allocate center coordinates.");
+            return;
+        }
+        DPoint group=OutlinePoint(0,0);
+        double total=0;
+        int i=0;
+        for (item=LSelection_GetList();item;item=LSelection_GetNext(item)) {
+            LObject object=LSelection_GetObject(item);
+            double area;
+            if (!ReadShapeCenter(object,&points[i],&area)) {
+                LDialog_AlertBox("Select only readable polygons, boxes or circles with positive area.");
+                free(points);
+                return;
             }
-            selection = LSelection_GetNext(selection);
+            if (LObject_GetShape(object)!=LCircle) allCircles=0;
+            AddAreaCenter(&group,&total,points[i],area);
             i++;
         }
-        return true;
-    }
-
-    /* Two centers define a midpoint. For a larger selection, use the area centroid of the ordered centers. */
-    void DrawCircleAtSelectionCenter()
-    {
-        LLayer outputLayer = PickOutputLayer(LCell_GetVisible());
-        if (outputLayer == NULL)
-            return;
-
-        LCell Cell_Now = LCell_GetVisible();
-
-        LSelection selection = LSelection_GetList();
-        int selectedObjectNumber = CountSelectedObjects(selection);
-        if (selectedObjectNumber < 2)
-        {
-            LDialog_AlertBox("Need more than 2 Object");
-            return;
+        const char *modes[]={"Area centroid of selection","One circle per object","Center of circle pattern"};
+        int mode=n==1 ? 0 : LDialog_PickList("Circle placement",modes,allCircles ? 3 : 2,allCircles ? 2 : 0);
+        if (mode==2) group=CircleGroupCenter(points,n);
+        if (mode>=0 && mode<3) {
+            LDialogItem fields[]={{"Radius (um)","1"}};
+            LCoord radius;
+            if (LDialog_MultiLineInputBox("Draw circle at shape center",fields,1)) {
+                if (!ReadLayoutDistance(LCell_GetFile(cell),fields[0].value,&radius) || radius<=0)
+                    LDialog_AlertBox("Enter a positive radius at least one database unit.");
+                else {
+                    LLayer layer=PickOutputLayer(cell);
+                    int count=mode==1 ? n : 1;
+                    for (i=0;layer && i<count;i++) {
+                        DPoint p=mode==1 ? points[i] : group;
+                        if (!LCircle_New(cell,layer,LPoint_Set(round(p.x),round(p.y)),radius)) {
+                            LDialog_AlertBox("Could not create all marker circles.");
+                            break;
+                        }
+                    }
+                    if (layer) LDisplay_Refresh();
+                }
+            }
         }
-        LPoint *centerPoints;
-        centerPoints = (LPoint *)malloc((selectedObjectNumber) * sizeof(LPoint));
-        if (!ReadSelectedCircleCenters(LSelection_GetList(), centerPoints))
-        {
-            LDialog_AlertBox("All object must be circel");
-            return;
-        }
-        LDialogItem Dialog_Items[1] = {{"Radius (um)", "1"}};
-        long radius;
-        if (LDialog_MultiLineInputBox("Draw Circle At Shape Center", Dialog_Items, 1))
-        {
-            radius = (long)(atof(Dialog_Items[0].value) * 1000); // get the radius
-        }
-        else
-        {
-            return;
-        }
-
-        if (selectedObjectNumber == 2)
-        {
-            long x = (centerPoints[0].x + centerPoints[1].x) / 2;
-            long y = (centerPoints[0].y + centerPoints[1].y) / 2;
-            LPoint center = LPoint_Set(x, y);
-            LCircle_New(Cell_Now, outputLayer, center, radius);
-            return;
-        }
-
-        LPoint center = CalculatePolygonCentroid(centerPoints, selectedObjectNumber);
-        LCircle_New(Cell_Now, outputLayer, center, radius);
-
-        LDisplay_Refresh();
+        free(points);
     }
 
     DEFINE_UNDOABLE_MACRO(UndoableDrawCircleAtSelectionCenter, DrawCircleAtSelectionCenter, "Draw Center Circle")
 
     void RegisterShapeCenterMacros(void)
     {
-        LMacro_Register("DrawCircleAtShapeCenter_func", "UndoableDrawCircleAtSelectionCenter");
+        LMacro_Register("Draw_Circle_At_Shape_Center", "UndoableDrawCircleAtSelectionCenter");
     }
 } /* End of ShapeCenterMacros. */
 

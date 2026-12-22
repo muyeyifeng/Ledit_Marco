@@ -1036,12 +1036,17 @@ module ContourMacros
     DEFINE_UNDOABLE_MACRO(UndoableDrawRegularBoundary, DrawRegularBoundary, "Draw Regular Boundary")
     DEFINE_UNDOABLE_MACRO(UndoableDrawArbitraryCircleBoundary, DrawArbitraryCircleBoundary, "Draw Arbitrary Circle Boundary")
 
+#include "Ledit_CircleFit.h"
+#include "Ledit_Fillet.h"
+#include "Ledit_ExperimentalAH.h"
+
     void RegisterContourMacros(void)
     {
-        LMacro_Register("DrawTangentRing_func", "UndoableDrawTangentRing");
-        LMacro_Register("Select_Boundry_Circles_func", "SelectBoundaryCircles");
-        LMacro_Register("Draw_Regular_Boundary_func", "UndoableDrawRegularBoundary");
-        LMacro_Register("Draw_Arbitrary_Circle_Boundary_func", "UndoableDrawArbitraryCircleBoundary");
+        LMacro_Register("Build_AH_Quarter", "BuildAHQuarter");
+        LMacro_Register("Draw_Tangent_Ring", "UndoableDrawTangentRing");
+        LMacro_Register("Select_Boundary_Circles", "SelectBoundaryCircles");
+        LMacro_Register("Draw_Regular_Boundary", "UndoableDrawRegularBoundary");
+        LMacro_Register("Draw_Arbitrary_Circle_Boundary", "UndoableDrawArbitraryCircleBoundary");
     }
 } /* End of ContourMacros. */
 

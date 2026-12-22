@@ -793,7 +793,7 @@ module ArrayMacros
 		int ok = rings ? GenerateRingFill(&fill,box,fmod(angle,360)*M_PI/180) : GenerateHexFill(&fill,box);
 		LDisplay_Refresh();
 		if (!ok)
-			LDialog_AlertBox("Circle creation stopped. Use Undo Last Macro to remove any partial result.");
+			LDialog_AlertBox("Circle creation stopped. Use Undo_Last_Macro to remove any partial result.");
 		else if (!fill.created)
 			LDialog_AlertBox("No additional circle centers inside this boundary at the chosen pitch.");
 	done:
@@ -1362,19 +1362,19 @@ module ArrayMacros
     void RegisterArrayMacros(void)
     {
 #if LEDIT_LEGACY_MENU
-        LMacro_Register("ArrayByRingSetDistance_func", "UndoableCreateRingArrayBySpacing");
-        LMacro_Register("ArrayByRingSetRad_func", "UndoableCreateRingArrayByAngle");
-        LMacro_Register("ArrayByOffsetOneDimension_func", "UndoableCreateLinearArrayByOffset");
-        LMacro_Register("ArrayByEdgeDistanceOneDimension_func", "UndoableCreateLinearArrayByEdgeSpacing");
-        LMacro_Register("ArrayInObjectByDistanceHexagon_func", "UndoableFillShapeWithHexagonalArray");
-        LMacro_Register("ArrayInObjectByRing_func", "UndoableFillShapeWithConcentricRings");
-        LMacro_Register("RotateObjectsByPoint_func", "UndoableRotateSelectionAboutPoint");
-        LMacro_Register("MirrorObjectsByPointAndRad_func", "UndoableMirrorSelectionAcrossLine");
-        LMacro_Register("Diffusion_Selected_Object_ByOffset_func", "UndoableCopySelectionByRadialOffset");
-        LMacro_Register("Diffusion_Selected_Object_ByRadius_func", "UndoableCopySelectionToRadius");
+        LMacro_Register("Array_By_Ring_Set_Distance", "UndoableCreateRingArrayBySpacing");
+        LMacro_Register("Array_By_Ring_Set_Rad", "UndoableCreateRingArrayByAngle");
+        LMacro_Register("Array_By_Offset_One_Dimension", "UndoableCreateLinearArrayByOffset");
+        LMacro_Register("Array_By_Edge_Distance_One_Dimension", "UndoableCreateLinearArrayByEdgeSpacing");
+        LMacro_Register("Array_In_Object_By_Distance_Hexagon", "UndoableFillShapeWithHexagonalArray");
+        LMacro_Register("Array_In_Object_By_Ring", "UndoableFillShapeWithConcentricRings");
+        LMacro_Register("Rotate_Objects_By_Point", "UndoableRotateSelectionAboutPoint");
+        LMacro_Register("Mirror_Objects_By_Point_And_Rad", "UndoableMirrorSelectionAcrossLine");
+        LMacro_Register("Diffusion_Selected_Object_By_Offset", "UndoableCopySelectionByRadialOffset");
+        LMacro_Register("Diffusion_Selected_Object_By_Radius", "UndoableCopySelectionToRadius");
 #else
-        LMacro_Register("Create_Array_func", "ArrayMenu");
-        LMacro_Register("Transform_Selection_func", "TransformMenu");
+        LMacro_Register("Create_Array", "ArrayMenu");
+        LMacro_Register("Transform_Selection", "TransformMenu");
 #endif
     }
 } /* End of ArrayMacros. */

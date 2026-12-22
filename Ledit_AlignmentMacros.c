@@ -487,7 +487,7 @@ module AlignmentMacros
 
 	void RegisterAlignmentMacros(void)
 	{
-		LMacro_Register("Align_Selection_func", "UndoableAlignSelection");
+		LMacro_Register("Align_Selection", "UndoableAlignSelection");
 	}
 
 } /* End of AlignmentMacros. */

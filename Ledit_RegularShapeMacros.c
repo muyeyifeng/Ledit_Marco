@@ -199,12 +199,12 @@ module RegularShapeMacros
     void RegisterRegularShapeMacros(void)
     {
 #if LEDIT_LEGACY_MENU
-        LMacro_Register("DrawPolygonByEdgeLenght_func", "UndoableDrawRegularPolygonBySideLength");
-        LMacro_Register("DrawPolygonByRadius_func", "UndoableDrawRegularPolygonByCircumradius");
+        LMacro_Register("Draw_Polygon_By_Edge_Length", "UndoableDrawRegularPolygonBySideLength");
+        LMacro_Register("Draw_Polygon_By_Radius", "UndoableDrawRegularPolygonByCircumradius");
 #else
-        LMacro_Register("Draw_Regular_Polygon_func", "RegularPolygonMenu");
+        LMacro_Register("Draw_Regular_Polygon", "RegularPolygonMenu");
 #endif
-        LMacro_Register("DrawEllipse_func", "UndoableDrawEllipsePolygon");
+        LMacro_Register("Draw_Ellipse", "UndoableDrawEllipsePolygon");
     }
 } /* End of RegularShapeMacros. */
 

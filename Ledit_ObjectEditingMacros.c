@@ -425,23 +425,23 @@ module ObjectEditingMacros
     void RegisterObjectEditingMacros(void)
     {
 #if LEDIT_LEGACY_MENU
-        LMacro_Register("Modifiy_Selected_Object_UnionSize_func", "UndoableSetSelectedCircleRadii");
-        LMacro_Register("Modifiy_Selected_Object_Offset", "UndoableOffsetSelectedCircleRadii");
-        LMacro_Register("Scale_SelectedObject_ByObjectCenter_func", "UndoableScaleSelectionAroundObjectCenters");
-        LMacro_Register("Scale_SelectedObject_SetCenter_func", "UndoableScaleSelectionAroundPoint");
-        LMacro_Register("TestFunc_func", "InspectObjectDistanceFromOrigin");
-        LMacro_Register("Find_Small_Shapes_func", "FindSmallShapes");
-        LMacro_Register("Find_Small_Corners_func", "FindSmallCorners");
+        LMacro_Register("Modify_Selected_Object_Union_Size", "UndoableSetSelectedCircleRadii");
+        LMacro_Register("Modify_Selected_Object_Offset", "UndoableOffsetSelectedCircleRadii");
+        LMacro_Register("Scale_Selected_Object_By_Object_Center", "UndoableScaleSelectionAroundObjectCenters");
+        LMacro_Register("Scale_Selected_Object_Set_Center", "UndoableScaleSelectionAroundPoint");
+        LMacro_Register("Inspect_Object_Distance_From_Origin", "InspectObjectDistanceFromOrigin");
+        LMacro_Register("Find_Small_Shapes", "FindSmallShapes");
+        LMacro_Register("Find_Small_Corners", "FindSmallCorners");
 #else
-        LMacro_Register("Scale_Selection_func", "ScaleSelectionMenu");
-        LMacro_Register("Edit_Circle_Radius_func", "RadiusMenu");
-        LMacro_Register("Inspect_Layout_func", "InspectionMenu");
+        LMacro_Register("Scale_Selection", "ScaleSelectionMenu");
+        LMacro_Register("Edit_Circle_Radius", "RadiusMenu");
+        LMacro_Register("Inspect_Layout", "InspectionMenu");
 #endif
-        LMacro_Register("Modifiy_Delete_Duplicates_func", "UndoableDeleteDuplicateObjects");
-        LMacro_Register("Modifiy_Delete_Objects_ByType_func", "UndoableDeleteSelectedObjectsByShape");
-        LMacro_Register("Route_Circle_func", "UndoablePlaceCirclesAlongPolygon");
-        LMacro_Register("Undo Last Macro", "UndoLastMacro");
-        LMacro_Register("Cell_Hierarchy_func", "CellHierarchyTools");
+        LMacro_Register("Modify_Delete_Duplicates", "UndoableDeleteDuplicateObjects");
+        LMacro_Register("Modify_Delete_Objects_By_Type", "UndoableDeleteSelectedObjectsByShape");
+        LMacro_Register("Route_Circle", "UndoablePlaceCirclesAlongPolygon");
+        LMacro_Register("Undo_Last_Macro", "UndoLastMacro");
+        LMacro_Register("Cell_Hierarchy", "CellHierarchyTools");
     }
 } /* End of ObjectEditingMacros. */
 

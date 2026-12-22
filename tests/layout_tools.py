@@ -3,8 +3,12 @@ from pathlib import Path
 import subprocess
 import re
 import tempfile
+import os
 
 root = Path(__file__).resolve().parents[1]
+cc = os.environ.get("CC", "cl")
+compiler = [cc, "cc"] if Path(cc).stem=="zig" else [cc]
+msvc = Path(cc).stem=="cl"
 with tempfile.TemporaryDirectory() as tmp:
     modules = []
     for path in root.glob("Ledit_*Macros.c"):
@@ -19,14 +23,16 @@ with tempfile.TemporaryDirectory() as tmp:
             body = re.sub(r"#if LEDIT_LEGACY_MENU(.*?)#else(.*?)#endif",
                           lambda m: m[1 if legacy else 2], body, flags=re.S)
             for label, func in re.findall(r'LMacro_Register\("([^"]+)", "([^"]+)"\);', body):
+                assert re.fullmatch(r'(?:[A-Z][a-z0-9]*|AH)(?:_(?:[A-Z][a-z0-9]*|AH))+',label), label
                 assert label not in commands and (f"void {func}(" in body or
                        f"DEFINE_UNDOABLE_MACRO({func}," in body or func in
-                       ("CellHierarchyTools", "FindSmallShapes", "FindSmallCorners", "ExportPolygonPoints")), (label, func)
+                       ("BuildAHQuarter", "CellHierarchyTools", "FindSmallShapes", "FindSmallCorners", "ExportPolygonPoints")), (label, func)
                 commands.append(label)
-        assert len(commands) == (37 if legacy else 23), commands
-        subprocess.run(["cl", "/nologo", "/std:c11", "/wd4819", "/Zs",
-                        f"/DLEDIT_LEGACY_MENU={legacy}", "/I", str(root), *modules],
-                       cwd=tmp, check=True)
+        assert len(commands) == (38 if legacy else 24), commands
+        flags = (["/nologo","/std:c11","/wd4819","/Zs",f"/DLEDIT_LEGACY_MENU={legacy}","/I"]
+                 if msvc else ["-std=gnu11","-include","stdint.h","-c",f"-DLEDIT_LEGACY_MENU={legacy}","-I"])
+        for module in modules:
+            subprocess.run(compiler+flags+[str(root),module],cwd=tmp,check=True)
 
 def block(filename, start, end):
     body = (root / filename).read_text()
@@ -90,6 +96,8 @@ code += block(cells, "typedef struct", "static int CellIndex")
 code += block(cells, "static int ComputeCellDepths", "static void BrowseCellParents")
 code += block(cells, "static int ExcludedDepthName", "static void RenameByCellDepth")
 code += block("Ledit_Outline.h", "DPoint OutlinePoint", "int OutlineAppend(")
+code += block("Ledit_ShapeCenterMacros.c", "    int ShapeMoments(", "    int ReadShapeCenter(")
+code += block("Ledit_ShapeCenterMacros.c", "    DPoint centerPole;", "    void DrawCircleAtSelectionCenter(")
 code += block("Ledit_Inspection.h", "typedef struct", "static int FindPolygonKinks")
 code += block("Ledit_Scale.h", "static int LayoutScaleRatio", "static int ScaleLayoutItem")
 code += r"""
@@ -140,6 +148,21 @@ code += block("Ledit_Scale.h", "static int ScaleLayoutItem", "static void ScaleL
 code += r"""
 int main(void)
 {
+    DPoint concave[]={{0,0},{4,0},{4,1},{1,1},{1,4},{0,4}}, reversed[6], centroid;
+    double shapeArea;
+    assert(ShapeMoments(concave,6,&centroid,&shapeArea) && shapeArea==7);
+    assert(fabs(centroid.x-19.0/14)<1e-9 && centroid.x==centroid.y);
+    DPoint combined=OutlinePoint(0,0);
+    double total=0;
+    AddAreaCenter(&combined,&total,centroid,shapeArea);
+    AddAreaCenter(&combined,&total,OutlinePoint(10,20),1);
+    assert(total==8 && combined.x==19.5/8 && combined.y==29.5/8);
+    for(int j=0;j<6;j++) reversed[j]=OutlinePoint(4e8+concave[5-j].x,-4e8+concave[5-j].y);
+    assert(ShapeMoments(reversed,6,&centroid,&shapeArea) && shapeArea==7);
+    assert(fabs(centroid.x-4e8-19.0/14)<1e-6);
+    DPoint line[]={{-2,2},{0,2},{5,2}};
+    assert(!ShapeMoments(line,3,&centroid,&shapeArea));
+    assert(CircleGroupCenter(line,3).x==1);
     CellNode nodes[6]={0};
     const char *names[]={"5_Base","aKm_Part","MidBlock","loGo","Top","Wafer"};
     for(int i=0;i<6;i++){
@@ -217,6 +240,8 @@ int main(void)
 """
 with tempfile.TemporaryDirectory() as tmp:
     Path(tmp, "checks.c").write_text(code)
-    subprocess.run(["cl", "/std:c11", "/nologo", "/wd4819", "/I", str(root), "checks.c"],
+    flags = (["/std:c11","/nologo","/wd4819","/I"] if msvc else
+             ["-std=gnu11","-include","stdint.h","-o","checks.exe","-I"])
+    subprocess.run(compiler+flags+[str(root),"checks.c"],
                    cwd=tmp, check=True)
     subprocess.run([str(Path(tmp, "checks.exe"))], cwd=tmp, check=True)

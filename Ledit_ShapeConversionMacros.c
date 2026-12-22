@@ -319,15 +319,15 @@ module ShapeConversionMacros
     void RegisterShapeConversionMacros(void)
     {
 #if LEDIT_LEGACY_MENU
-        LMacro_Register("Approximate_Circle_func", "UndoableConvertSelectionToCircles");
-        LMacro_Register("Approximate_Circle_Sample_func", "UndoableConvertSelectionToCirclesLegacy");
+        LMacro_Register("Approximate_Circle", "UndoableConvertSelectionToCircles");
+        LMacro_Register("Approximate_Circle_Sample", "UndoableConvertSelectionToCirclesLegacy");
 #else
-        LMacro_Register("Approximate_Circle_func", "UndoableConvertSelectionToCircles");
+        LMacro_Register("Approximate_Circle", "UndoableConvertSelectionToCircles");
 #endif
-        LMacro_Register("Conversion_To_Polygon_func", "UndoableConvertCirclesToRegularPolygons");
-        LMacro_Register("Conversion_To_Rounded_Hexagon_func", "UndoableConvertCirclesToRoundedHexagons");
-        LMacro_Register("Export_Polygon_Points_func", "ExportPolygonPoints");
-        LMacro_Register("Round_Selected_Corners_func", "UndoableRoundSelectedCorners");
+        LMacro_Register("Conversion_To_Polygon", "UndoableConvertCirclesToRegularPolygons");
+        LMacro_Register("Conversion_To_Rounded_Hexagon", "UndoableConvertCirclesToRoundedHexagons");
+        LMacro_Register("Export_Polygon_Points", "ExportPolygonPoints");
+        LMacro_Register("Round_Selected_Corners", "UndoableRoundSelectedCorners");
     }
 } /* End of ShapeConversionMacros. */
 

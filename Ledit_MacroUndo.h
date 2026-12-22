@@ -1085,9 +1085,9 @@ static void UndoLastMacroInCell(void)
     else if (SaveMacroUndoJournal(cell, MACRO_UNDO_JOURNAL, journal) != LStatusOK)
         LDialog_AlertBox("Could not update the macro undo record. The backup was kept.");
     else if (failed != 0)
-        LDialog_AlertBox("Macro undo was partial. Run Undo Last Macro to retry the remaining objects.");
+        LDialog_AlertBox("Macro undo was partial. Run Undo_Last_Macro to retry the remaining objects.");
     else
-        LDialog_AlertBox("The objects were restored, but undo history could not advance. Run Undo Last Macro to retry.");
+        LDialog_AlertBox("The objects were restored, but undo history could not advance. Run Undo_Last_Macro to retry.");
     free(previous);
     free(journal);
 }
