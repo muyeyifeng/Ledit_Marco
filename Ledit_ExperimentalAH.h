@@ -19,6 +19,7 @@ typedef struct {
 
 typedef struct {
     LCell cells[AHCount];
+    LObject ignoredGuide;
     LLayer guide, ah, p2;
     LPoint origin;
     DPoint offset[4];
@@ -74,6 +75,7 @@ int AHCollect(AHBuild *b, LCell source, LLayer layer, AHSet *set, LTransform_Ex9
     LInstance inst;
     if (!source || depth>=32 || source==b->cells[AHWork]) return 0;
     for (o=LObject_GetList(source,layer);o;o=LObject_GetNext(o)) {
+        if (o==b->ignoredGuide) continue;
         if (!depth) {
             if (!AHAdd(set,LObject_Copy(b->cells[AHWork],b->guide,o))) return 0;
         } else {

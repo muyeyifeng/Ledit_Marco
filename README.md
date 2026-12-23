@@ -136,7 +136,7 @@ Thank you for choosing our Tanner L-Edit Macro Scripts. We hope they enhance you
 
 ### 合并菜单与 Cell 工具
 
-默认 24 个入口。使用 `Scale_Selection` 按各自源层缩放或指定统一图层，`Inspect_Layout` 定位最小图形和微小折角，`Cell_Hierarchy` 查询父 Cell 或预览层级编号。实例可参与对齐、缩放、直线阵列和径向复制，单个实例还可旋转和镜像。蜂窝与同心环填充可选择种子圆和 Instance，按嵌套实例中实际的多边形和矩形轮廓筛选圆心，保留原 Cell 层级。详见[操作手册](HANDBOOK.md)。两个菜单均采用新名称，原快捷键请重新绑定。使用 38 项独立入口时，可在 `Ledit_MacroUndo.h` 将 `LEDIT_LEGACY_MENU` 设为 1。
+默认 25 个入口。使用 `Scale_Selection` 按各自源层缩放或指定统一图层，`Inspect_Layout` 定位最小图形和微小折角，`Cell_Hierarchy` 查询父 Cell 或预览层级编号。实例可参与对齐、缩放、直线阵列和径向复制，单个实例还可旋转和镜像。蜂窝与同心环填充可选择种子圆和 Instance，按嵌套实例中实际的多边形和矩形轮廓筛选圆心，保留原 Cell 层级。详见[操作手册](HANDBOOK.md)。两个菜单均采用新名称，原快捷键请重新绑定。使用 39 项独立入口时，可在 `Ledit_MacroUndo.h` 将 `LEDIT_LEGACY_MENU` 设为 1。
 
 ### 图形转换与圆角宏
 

@@ -1039,10 +1039,12 @@ module ContourMacros
 #include "Ledit_CircleFit.h"
 #include "Ledit_Fillet.h"
 #include "Ledit_ExperimentalAH.h"
+#include "Ledit_P2Bar.h"
 
     void RegisterContourMacros(void)
     {
         LMacro_Register("Build_AH_Quarter", "BuildAHQuarter");
+        LMacro_Register("Build_P2_BAR", "BuildP2Bar");
         LMacro_Register("Draw_Tangent_Ring", "UndoableDrawTangentRing");
         LMacro_Register("Select_Boundary_Circles", "SelectBoundaryCircles");
         LMacro_Register("Draw_Regular_Boundary", "UndoableDrawRegularBoundary");

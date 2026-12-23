@@ -23,12 +23,12 @@ with tempfile.TemporaryDirectory() as tmp:
             body = re.sub(r"#if LEDIT_LEGACY_MENU(.*?)#else(.*?)#endif",
                           lambda m: m[1 if legacy else 2], body, flags=re.S)
             for label, func in re.findall(r'LMacro_Register\("([^"]+)", "([^"]+)"\);', body):
-                assert re.fullmatch(r'(?:[A-Z][a-z0-9]*|AH)(?:_(?:[A-Z][a-z0-9]*|AH))+',label), label
+                assert re.fullmatch(r'(?:[A-Z][a-z0-9]*|AH|BAR)(?:_(?:[A-Z][a-z0-9]*|AH|BAR))+',label), label
                 assert label not in commands and (f"void {func}(" in body or
                        f"DEFINE_UNDOABLE_MACRO({func}," in body or func in
-                       ("BuildAHQuarter", "CellHierarchyTools", "FindSmallShapes", "FindSmallCorners", "ExportPolygonPoints")), (label, func)
+                       ("BuildAHQuarter", "BuildP2Bar", "CellHierarchyTools", "FindSmallShapes", "FindSmallCorners", "ExportPolygonPoints")), (label, func)
                 commands.append(label)
-        assert len(commands) == (38 if legacy else 24), commands
+        assert len(commands) == (39 if legacy else 25), commands
         flags = (["/nologo","/std:c11","/wd4819","/Zs",f"/DLEDIT_LEGACY_MENU={legacy}","/I"]
                  if msvc else ["-std=gnu11","-include","stdint.h","-c",f"-DLEDIT_LEGACY_MENU={legacy}","-I"])
         for module in modules:
