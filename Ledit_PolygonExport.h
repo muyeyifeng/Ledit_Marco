@@ -197,15 +197,6 @@ static int SavePolygonText(const PolygonReport *report, char *path, size_t size,
     return 0;
 }
 
-static int ShowPolygonText(const PolygonReport *report)
-{
-    LWindow window = LWindow_NewTextWindow("",TEXT);
-    if (!window || LWindow_SetText(window,report->text) != LStatusOK)
-        return 0;
-    LWindow_MakeVisible(window);
-    return 1;
-}
-
 void ExportPolygonPoints(void)
 {
     LCell cell = LCell_GetVisible();
@@ -226,10 +217,6 @@ void ExportPolygonPoints(void)
         LDialog_AlertBox("Select one or more polygons in the current cell.");
         return;
     }
-    const char *modes[] = {"L-Edit text window (copy or Save As)", "TXT file in TEMP"};
-    int mode = LDialog_PickList("Polygon report destination",modes,2,0);
-    if (mode < 0 || mode > 1)
-        return;
     LDialogItem params[] = {{"Failed radius (um, optional)", ""}};
     if (!LDialog_MultiLineInputBox("Export polygon points",params,1))
         return;
@@ -277,30 +264,15 @@ void ExportPolygonPoints(void)
         return;
     }
     char path[1024], result[1400] = "", message[1700];
-    if (mode == 1 && SavePolygonText(&report,path,sizeof(path),result,sizeof(result)))
-        snprintf(result,sizeof(result),"Saved file:\n%s",path);
-    else if (ShowPolygonText(&report))
+    if (!SavePolygonText(&report,path,sizeof(path),result,sizeof(result)))
     {
-        size_t used = strlen(result);
-        snprintf(result+used,sizeof(result)-used,"%sReport opened in L-Edit. Use Ctrl+A, Ctrl+C or Save As.",
-                 used ? "\n" : "");
-    }
-    else if (mode == 0)
-    {
-        LDialog_AlertBox("Could not open an L-Edit text window. Select TXT file in TEMP to retry.");
         free(report.text);
-        return;
-    }
-    else
-    {
-        snprintf(message,sizeof(message),"%s\nCould not open an L-Edit text window either.",result);
-        LDialog_AlertBox(message);
-        free(report.text);
+        LDialog_AlertBox(result);
         return;
     }
     free(report.text);
     snprintf(message,sizeof(message),"Exported %d polygons. Skipped %d other objects.\n"
-             "Incomplete geometry: %d\n%s",number,skipped,incomplete,result);
+             "Incomplete geometry: %d\nSaved file:\n%s",number,skipped,incomplete,path);
     LDialog_AlertBox(message);
 }
 #endif

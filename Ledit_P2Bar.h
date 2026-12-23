@@ -10,8 +10,8 @@ typedef struct {
 } BarHole;
 
 typedef struct {
-    double gap,inner,outer,radius,minimum;
-    int moved,relaxed,inside;
+    double gap,inner,outer,radius,minRadius,minimum;
+    int moved,relaxed,inside,recovered,fits[AHTierCount];
 } BarRules;
 
 int BarMeasure(BarHole *h)
@@ -168,6 +168,52 @@ int BarCheck(LayoutOutline *bar, BarHole *holes, int count, BarRules *rules)
     return 1;
 }
 
+/* Round the P2 BAR contour using the same five radius tiers as Build_AH_Quarter:
+   try per-corner local fillets first, then recover with full-contour filleting
+   from max radius down to min radius, checking hole clearances at each step. */
+int BarFilletContour(LayoutOutline *raw, BarHole *holes, int count,
+                     BarRules *rules, double minStep, LayoutOutline *rounded)
+{
+    double radii[AHTierCount];
+    double step = minStep + sqrt(2.0);
+    AHFilletRadii(rules->radius, rules->minRadius, radii);
+    memset(rules->fits, 0, sizeof(rules->fits));
+    rules->recovered = 0;
+
+    int local = AHLocalFillets(raw, NULL, NULL, 0, radii, minStep, rounded, rules->fits);
+    if (local < 0) return 0;
+    if (local == 1 && BarCheck(rounded, holes, count, rules)) return 1;
+    if (local == 2 && ValidateRoundedOutline(raw, minStep, 0) && BarCheck(raw, holes, count, rules)) {
+        int i;
+        rounded->count = 0;
+        rounded->twiceArcArea = 0;
+        for (i = 0; i < raw->count; i++)
+            if (!OutlineAppend(rounded, raw->points[i])) return 0;
+        CloseLayoutOutline(rounded);
+        return 1;
+    }
+
+    memset(rules->fits, 0, sizeof(rules->fits));
+    int tier, corners = 0, i;
+    for (i = 0; i < raw->count; i++)
+        if (fabs(FilletTurnAt(raw, i)) >= M_PI/18) corners++;
+    for (tier = 0; tier < AHTierCount; tier++) {
+        double r = radii[tier], applied = 0;
+        if (tier && r == radii[tier-1]) continue;
+        rounded->count = 0;
+        rounded->twiceArcArea = 0;
+        if (!RoundFilletContour(raw, rounded, r, minStep, step, &applied) ||
+            !ValidateRoundedOutline(rounded, minStep, 0) ||
+            RollingOrientation(raw) != RollingOrientation(rounded) ||
+            !RollingFit(rounded, r, step) ||
+            !BarCheck(rounded, holes, count, rules)) continue;
+        rules->fits[tier] += corners ? corners : 1;
+        rules->recovered = 1;
+        return 1;
+    }
+    return 0;
+}
+
 /* Only adjusted inside holes contribute material. No guide operand. */
 int BarMasks(AHBuild *b, AHSet *inside, AHSet *outside, BarRules *rules)
 {
@@ -234,12 +280,9 @@ int BarRun(AHBuild *b, LCell source, LObject frame, LayoutOutline *guide,
             !AHAdd(&outside,all.v[i])) goto done;
     if (!BarMasks(b,&bar,&outside,rules)) goto done;
 
-    double applied=0,step=RoundedMinimumPointSpacing(LCell_GetFile(source));
+    double step=RoundedMinimumPointSpacing(LCell_GetFile(source));
     int fit=AHContour(&bar,&raw) &&
-            RoundFilletContour(&raw,&rounded,rules->radius,step,step+sqrt(2.0),&applied) &&
-            ValidateRoundedOutline(&rounded,step,0) &&
-            RollingFit(&rounded,rules->radius,step+sqrt(2.0)) &&
-            BarCheck(&rounded,holes,n,rules);
+            BarFilletContour(&raw,holes,n,rules,step,&rounded);
     strcpy(error,"Could not create P2 BAR or its assembly.");
     if (fit) {
         if (!WriteRoundedOutline(b->cells[AHP2],b->p2,&rounded)) goto done;
@@ -284,15 +327,15 @@ void BuildP2Bar(void)
     }
     LDialogItem fields[]={{"Hole gap (um)","4.6"},{"Inside AH to P2 (um)","3.9"},
                           {"Outside AH to P2 (um)","2.3"},{"P2 corner radius (um)","4"},
-                          {"Minimum AH scale (%)","60"}};
-    if (!LDialog_MultiLineInputBox("Experimental P2 BAR",fields,5)) return;
-    LCoord d[4];
+                          {"Minimum corner radius (um)","1.85"},{"Minimum AH scale (%)","60"}};
+    if (!LDialog_MultiLineInputBox("Experimental P2 BAR",fields,6)) return;
+    LCoord d[5];
     int i;
-    for (i=0;i<4;i++) if (!ReadLayoutDistance(file,fields[i].value,&d[i]) || d[i]<1) break;
+    for (i=0;i<5;i++) if (!ReadLayoutDistance(file,fields[i].value,&d[i]) || d[i]<1) break;
     char *end;
-    double scale=strtod(fields[4].value,&end)/100;
-    if (i<4 || *end || !(scale>0 && scale<1)) {
-        LDialog_AlertBox("Use positive distances and a minimum scale between 0 and 100 percent.");
+    double scale=strtod(fields[5].value,&end)/100;
+    if (i<5 || *end || d[4]>d[3] || !(scale>0 && scale<1)) {
+        LDialog_AlertBox("Use positive distances, 0 < minimum corner radius <= corner radius, and a minimum scale between 0 and 100 percent.");
         return;
     }
     BarRules rules={0};
@@ -300,6 +343,7 @@ void BuildP2Bar(void)
     rules.inner=d[1];
     rules.outer=d[2];
     rules.radius=d[3];
+    rules.minRadius=d[4];
     rules.minimum=scale;
     LayoutOutline guide={0};
     if (!ReadLayoutOutline(frame,&guide,0,0.5,0)) {
@@ -343,10 +387,15 @@ void BuildP2Bar(void)
     int failed=0;
     for (i=3;i>=(ok ? 3 : 0);i--)
         if (b.cells[slots[i]] && LCell_Delete(b.cells[slots[i]])!=LStatusOK) failed++;
-    if (ok) snprintf(message,sizeof(message),
-        "XBAR%d_%s: %d inside, %d adjusted, %d needed extra room.\n%s\nCleanup failures: %d.",
-        run,ok==1 ? "Result" : "Review",rules.inside,rules.moved,rules.relaxed,
-        ok==1 ? "Rounded BAR passed spacing checks." : "REVIEW ONLY: unrounded P2 saved. Check connectivity, radius and spacing.",failed);
+    if (ok==1) snprintf(message,sizeof(message),
+        "XBAR%d_Result: %d inside, %d adjusted, %d needed extra room.\nRounded BAR passed spacing checks.\n"
+        "Fits by radius (max to min): %d / %d / %d / %d / %d. Recovered: %d. Cleanup failures: %d.",
+        run,rules.inside,rules.moved,rules.relaxed,
+        rules.fits[0],rules.fits[1],rules.fits[2],rules.fits[3],rules.fits[4],rules.recovered,failed);
+    else if (ok==2) snprintf(message,sizeof(message),
+        "XBAR%d_Review: %d inside, %d adjusted, %d needed extra room.\n"
+        "REVIEW ONLY: unrounded P2 saved. Check connectivity, radius and spacing.\nCleanup failures: %d.",
+        run,rules.inside,rules.moved,rules.relaxed,failed);
     else snprintf(message,sizeof(message),"%s Cleanup failures: %d.",error,failed);
     LDialog_AlertBox(message);
 }

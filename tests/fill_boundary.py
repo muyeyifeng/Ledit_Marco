@@ -5,7 +5,7 @@ import subprocess
 
 root = Path(__file__).resolve().parents[1]
 outline = (root / "Ledit_Outline.h").read_text()
-arrays = (root / "Ledit_ArrayMacros.c").read_text()
+arrays = (root / "Ledit_Macros.c").read_text()
 code = r"""
 #define _USE_MATH_DEFINES
 #include <stdint.h>
@@ -95,7 +95,8 @@ code += outline[outline.index("typedef struct"):outline.index("    case LPie:")]
 code += "default: return 0; } }\n"
 code += outline[outline.index("void FreeLayoutOutline"):outline.index("double OutlineArea")]
 code += '#include "Ledit_FillBoundary.h"\n'
-code += arrays[arrays.index("static int GetFillPair"):arrays.index("void CreateLinearArrayByEdgeSpacing(void)\n")]
+code += arrays[arrays.index("\tint CountSelectedObjects"):arrays.index("\tdouble DistanceBetweenPoints")]
+code += arrays[arrays.index("\tstatic int GetFillPair"):arrays.index("\t/* Convert an edge-to-edge gap")]
 code += r"""
 /* Independent analytic mask. The inner reflected 90 degree transform
    followed by 90 degrees maps (x,y) to (-10-x,-5+y). */

@@ -7,7 +7,7 @@ import math
 
 root = Path(__file__).resolve().parents[1]
 outline = (root / "Ledit_Outline.h").read_text()
-macro = (root / "Ledit_ContourMacros.c").read_text()
+macro = (root / "Ledit_Macros.c").read_text()
 source = """
 #define _USE_MATH_DEFINES
 #include <math.h>
@@ -20,7 +20,7 @@ typedef struct { double x, y; } DPoint;
 """
 source += outline[outline.index("typedef struct"):outline.index("int ReadLayoutOutline")]
 source += outline[outline.index("void FreeLayoutOutline"):outline.index("int ReadLayoutDistance")]
-source += macro[macro.index("    /* A rounded hexagon"):macro.index("    void CreateRegularContour(LLayer layer")]
+source += macro[macro.index("\t/* A rounded hexagon"):macro.index("\tvoid CreateRegularContour(LLayer layer")]
 source += r"""
 int main(void)
 {

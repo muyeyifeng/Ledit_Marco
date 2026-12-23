@@ -329,7 +329,7 @@ with tempfile.TemporaryDirectory() as tmp:
         cmd = ["cl", "/nologo", "/std:c11", "/O2", "/I", str(root), "test.c"]
     else:
         cmd = ["cc", "-std=gnu11", "-O2", "-I", str(root), "test.c", "-lm", "-o", "test.exe"]
-    macro = (root / "Ledit_ShapeConversionMacros.c").read_text()
+    macro = (root / "Ledit_Macros.c").read_text()
     body = macro[macro.index("#include"):macro.index("} /* End of ShapeConversionMacros.")]
     Path(tmp, "macro.c").write_text("#define _USE_MATH_DEFINES\n" + body)
     syntax = (["cl", "/nologo", "/std:c11", "/Zs", "/I", str(root), "macro.c"]

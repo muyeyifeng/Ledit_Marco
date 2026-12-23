@@ -34,21 +34,13 @@ See the [macro handbook](HANDBOOK.md) for operating steps, parameter defaults, a
 2. Copy the desired Macro script from the repository into your Tanner L-Edit environment.
 3. Follow the specific instructions provided within each script for seamless integration and utilization.
 
-### Macro source files
+### Macro source file
 
-| File | Commands |
-| --- | --- |
-| Ledit_AlignmentMacros.c | Selection alignment |
-| Ledit_ArrayMacros.c | Arrays, rotations, and mirrors |
-| Ledit_ObjectEditingMacros.c | Editing, scaling, and route placement |
-| Ledit_RegularShapeMacros.c | Regular polygons and ellipses |
-| Ledit_ShapeCenterMacros.c | Circle placement at the selection center |
-| Ledit_ShapeConversionMacros.c | Shape conversion and corner rounding |
-| Ledit_ContourMacros.c | Contours and tangent rings |
+Load the single unified macro file `Ledit_Macros.c` in L-Edit's UPI Macro Files settings, keeping `ldata.h` and all `Ledit_*.h` helper headers beside it. It combines all alignment, array, transform, regular shape, shape center, shape conversion/rounding, contour, inspection, and undo commands.
 
-**Experimental AH quarter** — Load `Ledit_ContourMacros.c` with its headers and run `Build_AH_Quarter`. This pure UPI command creates new cells in the current design. See [inputs, output cells and limitations](HANDBOOK.md#build_ah_quarter).
+**Experimental AH quarter** — Load `Ledit_Macros.c` with its headers and run `Build_AH_Quarter`. This pure UPI command creates new cells in the current design. See [inputs, output cells and limitations](HANDBOOK.md#build_ah_quarter).
 
-Update the script paths in L-Edit's UPI Macro Files settings after renaming. The regular boundary and alignment commands now open a mode picker. For corner rounding, load Ledit_ShapeConversionMacros.c from the current checkout. The updated dialog reads **Round corners - select result, report crescent radius (10 nm)**.
+Update the script path in L-Edit's UPI Macro Files settings to `Ledit_Macros.c`. The regular boundary and alignment commands open a mode picker. The corner rounding dialog reads **Round corners - select result, report crescent radius (10 nm)**.
 
 ### Undoing a macro
 
@@ -65,7 +57,7 @@ Undo checks affected geometry, properties, and layers before applying changes. I
 
 ### Conversion and rounding macros
 
-Load the desired .c scripts in L-Edit's UPI Macro Files settings. Keep ldata.h and the Ledit_*.h helper headers beside the scripts.
+Load `Ledit_Macros.c` in L-Edit's UPI Macro Files settings. Keep `ldata.h` and the `Ledit_*.h` helper headers beside the script.
 
 - **Round_Selected_Corners** converts selected rectangles, polygons, circles, wires, circular sectors, and annular sectors into rounded polygons on the chosen output layer. The sources are kept. The output is checked on the design grid for at least 10 nm between consecutive points, including the closing edge. Re-running the macro with a different radius recalculates fillets from the source contour stored with new results. For older results it can recover sampled circular fillets that still have straight tangent edges. Nearby corners can be merged. For circular crescents and corners on sampled curves, the macro fits a circle tangent to both sides of the corner and reports the smallest radius used on those corners. The new polygons are selected after the macro runs. Shapes with holes or contours that cannot be rounded at this spacing are reported and skipped.
 - **Approximate_Circle** offers equal-area, inscribed, and enclosing circles. The original shapes are kept. The legacy menu also exposes the Sample alias.
@@ -140,9 +132,9 @@ Thank you for choosing our Tanner L-Edit Macro Scripts. We hope they enhance you
 
 ### 图形转换与圆角宏
 
-在 L-Edit 的 UPI Macro Files 设置中更新宏文件路径。圆角功能使用当前工作目录中的 Ledit_ShapeConversionMacros.c。请将 ldata.h 和 Ledit_*.h 辅助头文件与脚本放在同一目录。新版圆角窗口标题为 **Round corners - select result, report crescent radius (10 nm)**。
+在 L-Edit 的 UPI Macro Files 设置中仅需加载合并后的 `Ledit_Macros.c`。请将 `ldata.h` 和 `Ledit_*.h` 辅助头文件与脚本放在同一目录。新版圆角窗口标题为 **Round corners - select result, report crescent radius (10 nm)**。
 
-- **Export_Polygon_Points** 将选中多边形的原始点、曲边、坐标单位和圆角计算轮廓显示在 L-Edit 文本窗口中，可复制或另存为 TXT。也可选择导出到 `%TEMP%`，并附上失败时的圆角半径。
+- **Export_Polygon_Points** 将选中多边形的原始点、曲边、坐标单位和圆角计算轮廓直接导出为 `%TEMP%` 下的 TXT 文件，并可附上失败时的圆角半径。
 - **Round_Selected_Corners** 支持处理矩形、多边形、圆、线宽路径（Wire）、扇形和环形扇区。它保留原图形，并在目标图层新建多边形。输出会按设计坐标网格检查，闭合边在内的相邻顶点间距至少为 10 nm。新结果会保存圆角前的轮廓，再运行时可按不同半径重新计算。旧结果若保留了圆弧两侧的直线切边，宏会尝试恢复尖角。宏按输入半径检查内切圆能否沿外轮廓滚动，发现残留凸角时会尝试跨过短边重新寻找切点。检查允许网格取整及圆弧离散误差，将同一段圆弧上的连续接触视作一次接触。无法满足请求半径时会跳过该图形。执行后会选中新生成的多边形。整圆环等带孔形状，以及无法满足点距和圆滑度的轮廓，会跳过并提示。
 - **Approximate_Circle** 可选择等面积圆、内切圆或外切圆，保留原图形。兼容菜单中保留旧的 Sample 别名。
 - **Conversion_To_Rounded_Hexagon** 在标题中显示自动圆角半径。输入 -1 时按每个圆的半径除以 3.7 计算，也可以输入明确的圆角半径（微米）。

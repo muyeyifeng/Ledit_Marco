@@ -96,8 +96,8 @@ code += block(cells, "typedef struct", "static int CellIndex")
 code += block(cells, "static int ComputeCellDepths", "static void BrowseCellParents")
 code += block(cells, "static int ExcludedDepthName", "static void RenameByCellDepth")
 code += block("Ledit_Outline.h", "DPoint OutlinePoint", "int OutlineAppend(")
-code += block("Ledit_ShapeCenterMacros.c", "    int ShapeMoments(", "    int ReadShapeCenter(")
-code += block("Ledit_ShapeCenterMacros.c", "    DPoint centerPole;", "    void DrawCircleAtSelectionCenter(")
+code += block("Ledit_Macros.c", "\tint ShapeMoments(", "\tint ReadShapeCenter(")
+code += block("Ledit_Macros.c", "\tDPoint centerPole;", "\tvoid DrawCircleAtSelectionCenter(")
 code += block("Ledit_Inspection.h", "typedef struct", "static int FindPolygonKinks")
 code += block("Ledit_Scale.h", "static int LayoutScaleRatio", "static int ScaleLayoutItem")
 code += r"""
@@ -112,7 +112,7 @@ struct _LInstance { LTransform_Ex99 t; LPoint repeat, delta; };
 #define CreateTrackedInstance(c,i,t,d) (captured=(t),capturedDelta=(d),1)
 LPoint LPoint_Set(LCoord x,LCoord y) { LPoint p; p.x=x; p.y=y; return p; }
 """
-code += block("Ledit_ArrayMacros.c", "static int CopyPlacedInstance", "static int ChoosePlacementOutput")
+code += block("Ledit_Macros.c", "\tstatic int CopyPlacedInstance", "\tstatic int ChoosePlacementOutput")
 code += r"""
 static int pick, defaultLayer;
 static int written;

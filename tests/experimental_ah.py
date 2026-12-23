@@ -10,7 +10,7 @@ import sys
 
 root = Path(__file__).resolve().parents[1]
 outline = (root / 'Ledit_Outline.h').read_text()
-macro = (root / 'Ledit_ContourMacros.c').read_text()
+macro = (root / 'Ledit_Macros.c').read_text()
 ah = (root / 'Ledit_ExperimentalAH.h').read_text()
 src = r"""
 #define _USE_MATH_DEFINES
@@ -29,7 +29,7 @@ LPoint LPoint_Set(long x,long y) { LPoint p={x,y}; return p; }
 """
 src += outline[outline.index('typedef struct'):outline.index('int ReadLayoutOutline')]
 src += outline[outline.index('void FreeLayoutOutline'):outline.index('int ReadLayoutDistance')]
-src += macro[macro.index('    /* A rounded hexagon'):macro.index('    void CreateRegularContour(LLayer layer')]
+src += macro[macro.index('\t/* A rounded hexagon'):macro.index('\tvoid CreateRegularContour(LLayer layer')]
 fillet = (root / 'Ledit_Fillet.h').read_text()
 src += '#include <string.h>\n'
 src += fillet[fillet.index('#define ROUNDED_MAX_TURN'):fillet.index('LObject WriteRoundedOutline')]

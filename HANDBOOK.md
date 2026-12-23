@@ -16,21 +16,21 @@
 
 ## 开始使用
 
-1. 打开要编辑的设计和目标 Cell。在 L-Edit 的 **UPI Macro Files** 设置中添加下表所列的宏源文件。将 `ldata.h` 和全部 `Ledit_*.h` 辅助头文件与脚本放在同一目录。仓库中的 `config.ini` 可作路径配置参考，其中的绝对路径需改为本机路径。
+1. 打开要编辑的设计和目标 Cell。在 L-Edit 的 **UPI Macro Files** 设置中添加合并后的宏源文件 [Ledit_Macros.c](Ledit_Macros.c)。将 `ldata.h` 和全部 `Ledit_*.h` 辅助头文件与脚本放在同一目录。
 2. 按各命令的要求选择源对象，再从宏列表运行对应入口。直接绘制正多边形或椭圆时无需预选对象。
 3. 按界面提示选择模式、填写参数和选择输出图层。不同宏弹出参数框与图层选择框的先后顺序可能不同。
 4. 检查结果、图层及提示。如果需要撤销刚执行的编辑宏，在同一个 Cell 运行 [Undo_Last_Macro](#undo_last_macro)。
 
 | 要做什么 | 菜单命令 | 加载的源文件 |
 | --- | --- | --- |
-| 对齐选中对象 | [对象对齐](#对象对齐) | [Ledit_AlignmentMacros.c](Ledit_AlignmentMacros.c) |
-| 环形或直线阵列、在图形内填充圆 | [阵列](#阵列) | [Ledit_ArrayMacros.c](Ledit_ArrayMacros.c) |
-| 旋转、镜像或沿径向复制 | [旋转镜像与径向复制](#旋转镜像与径向复制) | [Ledit_ArrayMacros.c](Ledit_ArrayMacros.c) |
-| 圆形阵列的外围边界、两对象间的相切弧 | [圆阵列边界与相切环弧](#圆阵列边界与相切环弧) | [Ledit_ContourMacros.c](Ledit_ContourMacros.c) |
-| 沿已有多边形边界布圆 | [沿多边形布圆](#沿多边形布圆) | [Ledit_ObjectEditingMacros.c](Ledit_ObjectEditingMacros.c) |
-| 绘制正多边形、椭圆或定位圆 | [基本绘图](#基本绘图) | [Ledit_RegularShapeMacros.c](Ledit_RegularShapeMacros.c)、[Ledit_ShapeCenterMacros.c](Ledit_ShapeCenterMacros.c) |
-| 图形转圆、圆转多边形、给尖角倒圆 | [转换与圆角](#转换与圆角) | [Ledit_ShapeConversionMacros.c](Ledit_ShapeConversionMacros.c) |
-| 改圆半径、缩放、删除、诊断、撤销 | [对象编辑与维护](#对象编辑与维护) | [Ledit_ObjectEditingMacros.c](Ledit_ObjectEditingMacros.c) |
+| 对齐选中对象 | [对象对齐](#对象对齐) | [Ledit_Macros.c](Ledit_Macros.c) |
+| 环形或直线阵列、在图形内填充圆 | [阵列](#阵列) | [Ledit_Macros.c](Ledit_Macros.c) |
+| 旋转、镜像或沿径向复制 | [旋转镜像与径向复制](#旋转镜像与径向复制) | [Ledit_Macros.c](Ledit_Macros.c) |
+| 圆形阵列的外围边界、两对象间的相切弧 | [圆阵列边界与相切环弧](#圆阵列边界与相切环弧) | [Ledit_Macros.c](Ledit_Macros.c) |
+| 沿已有多边形边界布圆 | [沿多边形布圆](#沿多边形布圆) | [Ledit_Macros.c](Ledit_Macros.c) |
+| 绘制正多边形、椭圆或定位圆 | [基本绘图](#基本绘图) | [Ledit_Macros.c](Ledit_Macros.c) |
+| 图形转圆、圆转多边形、给尖角倒圆 | [转换与圆角](#转换与圆角) | [Ledit_Macros.c](Ledit_Macros.c) |
+| 改圆半径、缩放、删除、诊断、撤销 | [对象编辑与维护](#对象编辑与维护) | [Ledit_Macros.c](Ledit_Macros.c) |
 
 ### 单位与图层
 
@@ -231,7 +231,8 @@
 | Hole gap | 4.6 µm | 调整孔与相邻孔的最小净距 |
 | Inside AH to P2 | 3.9 µm | BAR 内侧孔到 33/0 边界的最小距离 |
 | Outside AH to P2 | 2.3 µm | BAR 外侧孔到 33/0 边界的最小距离 |
-| P2 corner radius | 4 µm | 对差集后的 P2 轮廓倒圆，使用输入的半径 |
+| P2 corner radius | 4 µm | 对差集后的 P2 轮廓倒圆的主圆角半径 |
+| Minimum corner radius | 1.85 µm | 正数且不大于主圆角半径。与 `Build_AH_Quarter` 相同，按从主半径到最小半径等间距分 5 档倒圆（默认 4、3.4625、2.925、2.3875、1.85 µm） |
 | Minimum AH scale | 60% | 允许保留的最小线性尺寸。输入大于 0、小于 100 的百分数 |
 
 宏合并相接的 50/0 图形，以面积形心判断内外，形心恰在线上时算内侧。外侧孔和不需要让位的内侧孔保持原位。靠边孔以形心等比缩小，沿局部内法线及其左右最多 60° 的方向试移。裁切孔使用实际轮廓。优先让选框与孔保持内侧净距，必要时允许 BAR 向框外扩展。孔间距是下限，未调整孔之间原有的间距不作修正。
@@ -242,7 +243,7 @@
 
 ### Build_AH_Quarter
 
-**实验宏**　加载本仓库的 `Ledit_ContourMacros.c` 和同目录头文件。在目标 TDB 打开任意 Cell 后运行，不需要选图。宏只在当前文件新建 Cell，不自动保存。建议先在副本上试跑。
+**实验宏**　加载本仓库的 `Ledit_Macros.c` 和同目录头文件。在目标 TDB 打开任意 Cell 后运行，不需要选图。宏只在当前文件新建 Cell，不自动保存。建议先在副本上试跑。
 
 | 输入 | 默认值 | 含义 |
 | --- | --- | --- |
@@ -397,12 +398,9 @@
 
 ### Export_Polygon_Points
 
-在 `Ledit_ShapeConversionMacros.c` 中。选中一个或多个圆角失败的原始多边形，运行宏。填入失败时的半径（µm），不知道时可留空。宏只读取几何，既不运行圆角也不改变选区。若目标在 Instance 内，请进入相应子 Cell 选中多边形。
+在 `Ledit_Macros.c` 中。选中一个或多个圆角失败的原始多边形，运行宏。填入失败时的半径（µm），不知道时可留空。宏只读取几何，既不运行圆角也不改变选区。若目标在 Instance 内，请进入相应子 Cell 选中多边形。
 
-在 `Polygon report destination` 中选择导出方式。
-
-- 默认的 `L-Edit text window (copy or Save As)` 直接打开文本窗口，宏无需写临时文件。关闭提示框后，在文本窗口按 Ctrl+A、Ctrl+C 复制，或用 Save As 另存到有写权限的文件夹。
-- `TXT file in TEMP` 生成独立的 `LeditPolygon_*.txt`，弹窗显示文件路径。若目录不可用或写入失败，宏会显示原因并尝试将同一份报告打开在文本窗口中。
+宏直接将报告导出到 `%TEMP%` 目录下的独立文件 `LeditPolygon_*.txt`，弹窗显示文件路径。若目录不可用或写入失败，宏会直接弹窗显示错误原因。
 
 发送从 `LeditPolygon 1` 到 `end_report` 的完整内容即可。一个报告可以包含多个多边形。如果弹窗的 `Incomplete geometry` 大于 0，仍可用原始点和错误标记定位问题。
 

@@ -27,6 +27,7 @@ src += section('Ledit_Outline.h','typedef struct','int ReadLayoutOutline')
 src += section('Ledit_Outline.h','void FreeLayoutOutline','int ReadLayoutDistance')
 src += section('Ledit_Fillet.h','#define ROUNDED_MAX_TURN','LObject WriteRoundedOutline')
 src += section('Ledit_Fillet.h','void PreserveTessellatedFillets','#define FILLET_SOURCE_PROPERTY')
+src += '#include "Ledit_AHCutFillet.h"\n'
 src += section('Ledit_ExperimentalAH.h','double AHClearance','LPoint AHSite')
 src += section('Ledit_P2Bar.h','typedef struct','/* Only adjusted')
 src += r"""
@@ -57,7 +58,7 @@ void point(LayoutOutline *s,double angle,double x,double y) {
 void run(double angle,int irregular) {
     LayoutOutline frame={0},rounded={0};
     BarHole holes[3]={0};
-    BarRules r={4600,3900,2300,4000,0.6};
+    BarRules r={4600,3900,2300,4000,1850,0.6};
     point(&frame,angle,0,-30000);
     point(&frame,angle,90000,-30000);
     point(&frame,angle,90000,30000);
@@ -92,8 +93,8 @@ void run(double angle,int irregular) {
     assert(r.moved==1 && !r.relaxed);
     assert(BarNeighbors(holes,holes,3,0,&r));
     assert(BarCheck(&frame,holes,3,&r));
-    double applied=0;
-    assert(RoundFilletContour(&frame,&rounded,4000,10,10+sqrt(2.),&applied));
+    assert(BarFilletContour(&frame,holes,3,&r,10,&rounded));
+    assert(r.fits[0]==4 && !r.recovered);
     assert(RollingFit(&rounded,4000,10+sqrt(2.)) && BarCheck(&rounded,holes,3,&r));
     for(int i=0;i<3;i++) FreeLayoutOutline(&holes[i].shape);
     FreeLayoutOutline(&frame);
@@ -101,7 +102,7 @@ void run(double angle,int irregular) {
 }
 
 int main(void) {
-    BarRules rules={4600,3900,2300,4000,.6};
+    BarRules rules={4600,3900,2300,4000,1850,.6};
     AHBuild b=0;
     assert(BarMasks(&b,&inside,&outside,&rules) && calls==4);
     calls=0; outside.n=0;
