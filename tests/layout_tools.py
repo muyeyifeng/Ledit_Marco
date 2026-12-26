@@ -26,9 +26,11 @@ with tempfile.TemporaryDirectory() as tmp:
                 assert re.fullmatch(r'(?:[A-Z][a-z0-9]*|AH|BAR)(?:_(?:[A-Z][a-z0-9]*|AH|BAR))+',label), label
                 assert label not in commands and (f"void {func}(" in body or
                        f"DEFINE_UNDOABLE_MACRO({func}," in body or func in
-                       ("BuildAHQuarter", "BuildP2Bar", "CellHierarchyTools", "FindSmallShapes", "FindSmallCorners", "ExportPolygonPoints")), (label, func)
+                       ("BuildAHQuarter", "BuildP2Bar", "CellHierarchyTools", "BatchCellBias",
+                        "ClearAllShapeProperties", "FindSmallShapes", "FindSmallCorners", "ExportPolygonPoints")), (label, func)
                 commands.append(label)
-        assert len(commands) == (41 if legacy else 27), commands
+        assert len(commands) == (44 if legacy else 30), commands
+        assert commands == sorted(commands, key=lambda s: (s.lower(), s)), commands
         flags = (["/nologo","/std:c11","/wd4819","/Zs",f"/DLEDIT_LEGACY_MENU={legacy}","/I"]
                  if msvc else ["-std=gnu11","-include","stdint.h","-c",f"-DLEDIT_LEGACY_MENU={legacy}","-I"])
         for module in modules:
@@ -138,12 +140,17 @@ union _LObject { struct { LLayer layer; LInstance inst; LRect box; }; };
 static union _LObject copyObj;
 #define LObject_Copy(c,l,o) (written=(l)->number,&copyObj)
 #define LObject_Transform_Ex99(o,t) (shapeTransform=(t))
+LCoord LFile_MicronsToIntU(LFile f, double v) { return (LCoord)llround(v * 1000.0); }
+double LFile_IntUtoMicrons(LFile f, LCoord v) { return (double)v / 1000.0; }
 LTransform_Ex99 LTransform_Set_Ex99(LCoord x,LCoord y,LOrientation_Ex99 a,LMagnification m)
 {
     LTransform_Ex99 t = {0}; t.translation=LPoint_Set(x,y); t.orientation=a; t.magnification=m; return t;
 }
 #include "Ledit_OutputLayer.h"
 """
+code += block("Ledit_BatchCellBias.h", "#define BATCH_BIAS_MAX_CELLS", "static LCell BatchPickSourceCell")
+code += block("Ledit_Fillet.h", "#define ROUND_DEFAULT_TIERS", "double RoundedMinimumPointSpacing")
+code += block("Ledit_ClearProperties.h", "static void ClearPropFormatBytes", "static int ClearPropIsShapeObject")
 code += block("Ledit_Scale.h", "static int ScaleLayoutItem", "static void ScaleLayoutSelection")
 code += r"""
 int main(void)
@@ -176,6 +183,17 @@ int main(void)
     assert(nodes[0].depth==0 && nodes[4].depth==3 && nodes[5].depth==4);
     assert(TraceCellParents(&g,0)==5 && nodes[1].direct==2 && nodes[5].distance==2);
     assert(ExcludedDepthName("GRID") && ExcludedDepthName("aKm_Part") && ExcludedDepthName("loGo"));
+    assert(PlanDepthNamesEx(NULL,&g,1)==3);
+    assert(!strcmp(nodes[0].target,"0_Base") && !strcmp(nodes[4].target,"3_Top") && !strcmp(nodes[5].target,"4_Wafer"));
+    assert(!nodes[1].changed && !nodes[2].changed && !nodes[3].changed);
+    strcpy(nodes[0].name,"5Base");
+    for(int i=0;i<6;i++) nodes[i].changed=0;
+    assert(PlanDepthNamesEx(NULL,&g,1)==3 && !strcmp(nodes[0].target,"0Base"));
+    strcpy(nodes[0].name,"0_Base");
+    for(int i=0;i<6;i++) nodes[i].changed=0;
+    assert(PlanDepthNamesEx(NULL,&g,1)==2 && !nodes[0].changed);
+    strcpy(nodes[0].name,"5_Base");
+    for(int i=0;i<6;i++) nodes[i].changed=0;
     assert(PlanDepthNames(NULL,&g)==3);
     assert(!strcmp(nodes[0].target,"0_5_Base"));
     failAt=&cells[4];
@@ -234,7 +252,52 @@ int main(void)
     inst.repeat.x=3;
     assert(!CopyPlacedInstance(cells,&inst,0,0,M_PI/2,1));
     assert(CopyPlacedInstance(cells,&inst,30,40,0,0) && captured.translation.y==60);
-    puts("Hierarchy, rename rollback, inspection, layer and placement checks passed.");
+
+    char tpl[64]="", err[128]="";
+    BatchSuggestTemplate("0_Flap_Slit_0.5",tpl,sizeof(tpl));
+    assert(!strcmp(tpl,"0_Flap_Slit_XX"));
+    BatchSuggestTemplate("FlapSlit",tpl,sizeof(tpl));
+    assert(!strcmp(tpl,"FlapSlit_XX"));
+    strcpy(cells[0].name,"0_Flap_Slit_0.5");
+    strcpy(cells[1].name,"0_Flap_Slit_2.0");
+    BatchBiasPlan plan={0};
+    assert(BatchBuildPlan(NULL,"0_Flap_Slit_0.5","0_Flap_Slit_XX","0","1.5","0.5","0.5","2.0","0.5",&plan,err,sizeof(err)));
+    assert(plan.count==4 && plan.skipSourceCount==1 && plan.skipExistsCount==1 && plan.createCount==2);
+    assert(plan.items[0].status==BatchStatusSkipSource && !strcmp(plan.items[0].name,"0_Flap_Slit_0.5") && plan.items[0].biasDbu==0);
+    assert(plan.items[1].status==BatchStatusCreate && !strcmp(plan.items[1].name,"0_Flap_Slit_1.0") && plan.items[1].biasDbu==500);
+    assert(plan.items[2].status==BatchStatusCreate && !strcmp(plan.items[2].name,"0_Flap_Slit_1.5") && plan.items[2].biasDbu==1000);
+    assert(plan.items[3].status==BatchStatusSkipExists && !strcmp(plan.items[3].name,"0_Flap_Slit_2.0"));
+    FreeBatchBiasPlan(&plan);
+    assert(BatchBuildPlan(NULL,"Src","0_Flap_Slit_XX","0","-0.75","-0.05","","","",&plan,err,sizeof(err)));
+    assert(plan.count==16 && plan.items[0].biasDbu==0 && !strcmp(plan.items[0].name,"0_Flap_Slit_0.00"));
+    assert(plan.items[15].biasDbu==-750 && !strcmp(plan.items[15].name,"0_Flap_Slit_-0.75"));
+    FreeBatchBiasPlan(&plan);
+    assert(!BatchBuildPlan(NULL,"Src","0_Flap_Slit_XX","0","0.75","0.05","0.5","2.0","0.5",&plan,err,sizeof(err)));
+
+    double rv=0, tiers[10]={0};
+    int tc=0;
+    assert(RoundParsePositiveDouble("0.5",1000,&rv) && rv==0.5);
+    assert(!RoundParsePositiveDouble("0",1000,&rv) && !RoundParsePositiveDouble("-1",1000,&rv) && !RoundParsePositiveDouble("",1000,&rv));
+    assert(RoundParseTierCount("", &tc) && tc==5);
+    assert(RoundParseTierCount("8", &tc) && tc==8);
+    assert(!RoundParseTierCount("0", &tc) && !RoundParseTierCount("101", &tc) && !RoundParseTierCount("2.5", &tc));
+    assert(BuildFilletRadiusTiers(500, 0, 500, 5, tiers, 10)==1 && tiers[0]==500);
+    assert(BuildFilletRadiusTiers(1000, 1, 200, 5, tiers, 10)==5 &&
+           tiers[0]==1000 && tiers[1]==800 && tiers[2]==600 && tiers[3]==400 && tiers[4]==200);
+    assert(BuildFilletRadiusTiers(1000, 1, 200, 2, tiers, 10)==2 && tiers[0]==1000 && tiers[1]==200);
+    assert(BuildFilletRadiusTiers(500, 1, 500, 5, tiers, 10)==1 && tiers[0]==500);
+
+    char bytesBuf[32]="";
+    ClearPropFormatBytes(512, bytesBuf, sizeof(bytesBuf));
+    assert(!strcmp(bytesBuf, "512 B"));
+    ClearPropFormatBytes(2048, bytesBuf, sizeof(bytesBuf));
+    assert(!strcmp(bytesBuf, "2.0 KB"));
+    ClearPropFormatBytes(1048576 * 3ULL / 2ULL, bytesBuf, sizeof(bytesBuf));
+    assert(!strcmp(bytesBuf, "1.50 MB"));
+    assert(ClearPropConfirmKeyword("CLEAR", "CLEAR") && ClearPropConfirmKeyword("  CLEAR  ", "CLEAR"));
+    assert(!ClearPropConfirmKeyword("clear", "CLEAR") && !ClearPropConfirmKeyword("", "CLEAR") && !ClearPropConfirmKeyword("CLEAR2", "CLEAR"));
+
+    puts("Hierarchy, rename rollback, inspection, layer, placement, batch bias, fillet tier and property clear checks passed.");
     return 0;
 }
 """

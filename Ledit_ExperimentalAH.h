@@ -593,23 +593,27 @@ int AHRun(AHBuild *b, LCell drie, LLayer layer, LCell flap, LCoord inset, LCoord
     int ok=0;
     *error="Need one connected DRIE contour on GDS 118/0.";
     if (!AHReadMask(b,drie,layer,&b->clip) || !AHContour(&b->clip,&b->die)) goto done;
+    *error="Symmetry center must be inside the offset DRIE.";
+    if (inset>0 && AHClearance(&b->die,b->origin.x,b->origin.y)<=inset) goto done;
+    *error="Invalid DRIE offset or disconnected offset region.";
+    if ((inset>0 && !AHOperation(b,&b->clip,LBoolOp_SHRINK,inset,NULL)) ||
+        (inset<0 && !AHOperation(b,&b->clip,LBoolOp_GROW,-inset,NULL)) ||
+        !AHContour(&b->clip,&b->limit)) goto done;
+    *error="Symmetry center must be inside the offset DRIE.";
+    if (AHClearance(&b->limit,b->origin.x,b->origin.y)<=0) goto done;
     LRect r=LObject_GetMbb(b->clip.v[0]);
-    *error="Symmetry center must be inside the inset DRIE.";
-    if (AHClearance(&b->die,b->origin.x,b->origin.y)<=inset) goto done;
     double x=2.0*(r.x1-b->origin.x)/b->pitch+2;
     double y=2.0*(r.y1-b->origin.y)/(sqrt(3.0)*b->pitch)+2;
     *error="Grid too large (over 100000 candidate sites).";
     if (x*y>200000) goto done;
     int nx=(int)ceil(x),ny=(int)ceil(y);
-    *error="Invalid DRIE inset or disconnected inset region.";
-    if ((inset && !AHOperation(b,&b->clip,LBoolOp_SHRINK,inset,NULL)) ||
-        !AHContour(&b->clip,&b->limit) ||
-        !AHAdd(&b->quarter,LBox_New(b->cells[AHWork],b->guide,b->origin.x,b->origin.y,r.x1,r.y1))) goto done;
+    *error="Invalid DRIE offset or disconnected offset region.";
+    if (!AHAdd(&b->quarter,LBox_New(b->cells[AHWork],b->guide,b->origin.x,b->origin.y,r.x1,r.y1))) goto done;
     *error="Cannot fit the three edges or P2 bridges. Check scale, pitch, gap and radius.";
     if (!AHProfile(b,nx,ny,inner,outer) || !AHBoundary(b,&p2,inner,outer) ||
         !AHClone(&b->outside,&p2) || !AHOperation(b,&b->outside,LBoolOp_GROW,outer,NULL) ||
         !AHContour(&b->outside,&b->exclusion)) goto done;
-    *error="P2 plus outer clearance exceeds inset DRIE. Reduce scale or inset.";
+    *error="P2 plus outer clearance exceeds offset DRIE. Reduce scale or DRIE offset.";
     int i;
     for (i=0;i<b->exclusion.count;i++) {
         DPoint q=b->exclusion.points[i];
@@ -660,7 +664,7 @@ void BuildAHQuarter(void)
     LDialogItem fields[]={
         {"DRIE cell (118/0)","0_DRIE"},{"Flap cell (50/0), optional",""},
         {"Linear scale (%)","80"},{"Center pitch (um)","36.5"},{"Hole gap (um)","4.6"},
-        {"Corner radius (um)","8"},{"Minimum corner radius (um)","1.85"},{"DRIE inset (um)","2.8"},
+        {"Corner radius (um)","8"},{"Minimum corner radius (um)","1.85"},{"DRIE inset (um, +in/-out)","2.8"},
         {"Symmetry center X (um)","725"},{"Symmetry center Y (um)","725"}
     };
     if (!LDialog_MultiLineInputBox("Experimental upper right AH quarter",fields,10)) return;
@@ -677,7 +681,8 @@ void BuildAHQuarter(void)
     b.scale=strtod(fields[2].value,&end)/100;
     LCoord d[5];
     int i;
-    for (i=0;i<5;i++) if (!ReadLayoutDistance(file,fields[i+3].value,&d[i])) break;
+    for (i=0;i<4;i++) if (!ReadLayoutDistance(file,fields[i+3].value,&d[i])) break;
+    if (i==4 && AHCoordinate(file,fields[7].value,&d[4])) i=5;
     b.step=RoundedMinimumPointSpacing(file);
     if (i!=5 || *end || !(b.scale>0 && b.scale<1) || d[1]<=0 || d[0]<=d[1] ||
         d[3]<=0 || d[3]>d[2] || d[2]<(b.step+2)*2 || d[2]>(d[0]-d[1])/2) {

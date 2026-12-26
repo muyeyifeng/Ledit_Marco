@@ -972,6 +972,47 @@ static int StageMacroUndoRestore(LCell cell, const MacroUndoEntry *entries, unsi
     return 0;
 }
 
+static int ConfirmMacroUndo(const MacroUndoHeader *journal, const MacroUndoEntry *entries,
+                            const MacroUndoHeader *previous)
+{
+    unsigned int i, createdCount = 0, changedCount = 0, deletedCount = 0;
+    char prompt[640];
+    for (i = 0; i < journal->count; i++)
+    {
+        switch (entries[i].kind)
+        {
+        case UndoCreatedObject:
+        case UndoCreatedInstance:
+            createdCount++;
+            break;
+        case UndoChangedObject:
+        case UndoMovedInstance:
+            changedCount++;
+            break;
+        case UndoDeletedObject:
+        case UndoDeletedInstance:
+            deletedCount++;
+            break;
+        default:
+            break;
+        }
+    }
+    snprintf(prompt, sizeof(prompt),
+             "Undo last macro in cell \"%s\"?\n\n"
+             "Operation: %s\n"
+             "Changes to revert:\n"
+             "  Delete created objects/instances: %u\n"
+             "  Restore modified objects/instances: %u\n"
+             "  Restore deleted objects/instances: %u\n"
+             "Next older step: %s\n\n"
+             "Proceed with undo?",
+             journal->cell[0] ? journal->cell : "(current)",
+             journal->name[0] ? journal->name : "(unnamed)",
+             createdCount, changedCount, deletedCount,
+             (previous != NULL && previous->name[0]) ? previous->name : "(none)");
+    return LDialog_YesNoBox(prompt) != 0;
+}
+
 /* Validate all targets and stage all replacement objects before removing
    anything from the working cell. Unrelated geometry is never rewritten. */
 static void UndoLastMacroInCell(void)
@@ -1011,19 +1052,34 @@ static void UndoLastMacroInCell(void)
     ResolvedMacroUndoEntry *resolved = calloc(journal->count, sizeof(*resolved));
     if (resolved == NULL || !ResolveLastMacroUndo(cell, backup, journal, entries, resolved))
     {
+        char msg[180];
+        snprintf(msg, sizeof(msg),
+                 "Cannot undo macro \"%s\". Its objects, layers, or backup have changed.",
+                 journal->name[0] ? journal->name : "(unnamed)");
         free(resolved);
         free(previous);
         free(journal);
-        LDialog_AlertBox("Cannot undo this macro. Its objects, layers, or backup have changed.");
+        LDialog_AlertBox(msg);
         return;
     }
-    if (!StageMacroUndoRestore(cell, entries, journal->count, resolved))
+    if (!ConfirmMacroUndo(journal, entries, previous))
     {
         free(resolved);
         free(previous);
         free(journal);
+        return;
+    }
+    if (!StageMacroUndoRestore(cell, entries, journal->count, resolved))
+    {
+        char msg[180];
+        snprintf(msg, sizeof(msg),
+                 "Could not restore original geometry for \"%s\". The macro undo record was kept.",
+                 journal->name[0] ? journal->name : "(unnamed)");
+        free(resolved);
+        free(previous);
+        free(journal);
         LDisplay_Refresh();
-        LDialog_AlertBox("Could not restore the original geometry. The macro undo record was kept.");
+        LDialog_AlertBox(msg);
         return;
     }
 

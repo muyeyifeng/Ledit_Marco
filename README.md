@@ -40,7 +40,7 @@ Load the single unified macro file `Ledit_Macros.c` in L-Edit's UPI Macro Files 
 
 **Experimental AH quarter** — Load `Ledit_Macros.c` with its headers and run `Build_AH_Quarter`. This pure UPI command creates new cells in the current design. See [inputs, output cells and limitations](HANDBOOK.md#build_ah_quarter).
 
-Update the script path in L-Edit's UPI Macro Files settings to `Ledit_Macros.c`. The regular boundary and alignment commands open a mode picker. The corner rounding dialog reads **Round corners - select result, report crescent radius (10 nm)**.
+Update the script path in L-Edit's UPI Macro Files settings to `Ledit_Macros.c`. The regular boundary and alignment commands open a mode picker. The corner rounding dialog reads **Round corners - target or stepped fallback (10 nm)** and supports an optional minimum radius and fallback tier count (default 5) in addition to single-target rounding.
 
 ### Undoing a macro
 
@@ -132,7 +132,7 @@ Thank you for choosing our Tanner L-Edit Macro Scripts. We hope they enhance you
 
 ### 图形转换与圆角宏
 
-在 L-Edit 的 UPI Macro Files 设置中仅需加载合并后的 `Ledit_Macros.c`。请将 `ldata.h` 和 `Ledit_*.h` 辅助头文件与脚本放在同一目录。新版圆角窗口标题为 **Round corners - select result, report crescent radius (10 nm)**。
+在 L-Edit 的 UPI Macro Files 设置中仅需加载合并后的 `Ledit_Macros.c`。请将 `ldata.h` 和 `Ledit_*.h` 辅助头文件与脚本放在同一目录。新版圆角窗口标题为 **Round corners - target or stepped fallback (10 nm)**，支持单目标值或目标值到最小值的分档退化（默认 5 档）。
 
 - **Export_Polygon_Points** 将选中多边形的原始点、曲边、坐标单位和圆角计算轮廓直接导出为 `%TEMP%` 下的 TXT 文件，并可附上失败时的圆角半径。
 - **Round_Selected_Corners** 支持处理矩形、多边形、圆、线宽路径（Wire）、扇形和环形扇区。它保留原图形，并在目标图层新建多边形。输出会按设计坐标网格检查，闭合边在内的相邻顶点间距至少为 10 nm。新结果会保存圆角前的轮廓，再运行时可按不同半径重新计算。旧结果若保留了圆弧两侧的直线切边，宏会尝试恢复尖角。宏按输入半径检查内切圆能否沿外轮廓滚动，发现残留凸角时会尝试跨过短边重新寻找切点。检查允许网格取整及圆弧离散误差，将同一段圆弧上的连续接触视作一次接触。无法满足请求半径时会跳过该图形。执行后会选中新生成的多边形。整圆环等带孔形状，以及无法满足点距和圆滑度的轮廓，会跳过并提示。

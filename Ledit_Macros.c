@@ -33,6 +33,8 @@ module LeditMacros
 #include "Ledit_PolygonCircleRoute.h"
 #include "Ledit_Inspection.h"
 #include "Ledit_CellTools.h"
+#include "Ledit_BatchCellBias.h"
+#include "Ledit_ClearProperties.h"
 #include "Ledit_Scale.h"
 #include "Ledit_CircleFit.h"
 #include "Ledit_Fillet.h"
@@ -245,6 +247,12 @@ module LeditMacros
 		case LWire:
 		case LPolygon:
 		{
+			if (selectedShapeType == LPolygon && LPolygon_HasCurve(selectedObject))
+			{
+				LMagnification mag = {1, 1};
+				LObject_Transform_Ex99(selectedObject, LTransform_Set_Ex99(xOffset, yOffset, LRotate0, mag));
+				break;
+			}
 			LVertex vertex = LObject_GetVertexList(selectedObject);
 			while (vertex != NULL)
 			{
@@ -1541,7 +1549,7 @@ module LeditMacros
 		LSelection selection = LSelection_GetList();
 		if (cell == NULL || selection == NULL)
 		{
-			LDialog_AlertBox("Select one or more polygons.");
+			LDialog_AlertBox("Select one or more closed shapes.");
 			return;
 		}
 
@@ -1573,7 +1581,8 @@ module LeditMacros
 		{
 			LObject polygon = LSelection_GetObject(selection);
 			selection = LSelection_GetNext(selection);
-			if (polygon == NULL || LObject_GetShape(polygon) != LPolygon)
+			LShapeType shape = polygon != NULL ? LObject_GetShape(polygon) : LOtherObject;
+			if (polygon == NULL || shape < LBox || shape > LPie || shape == LWire)
 			{
 				invalidRoutes++;
 				continue;
@@ -2536,6 +2545,7 @@ module LeditMacros
 #include "Ledit_ExperimentalAH.h"
 #include "Ledit_P2Bar.h"
 #include "Ledit_ExtendHex.h"
+#include "Ledit_BoundarySnap.h"
 
 	/* ======================================================================
 	 * Undoable wrappers, menus, and macro registration
@@ -2573,6 +2583,7 @@ module LeditMacros
 	DEFINE_UNDOABLE_MACRO(UndoableDrawTangentRing, DrawTangentRing, "Draw Tangent Ring")
 	DEFINE_UNDOABLE_MACRO(UndoableDrawRegularBoundary, DrawRegularBoundary, "Draw Regular Boundary")
 	DEFINE_UNDOABLE_MACRO(UndoableDrawArbitraryCircleBoundary, DrawArbitraryCircleBoundary, "Draw Arbitrary Circle Boundary")
+	DEFINE_UNDOABLE_MACRO(UndoableSnapShapesToOuterBoundary, SnapShapesToOuterBoundary, "Snap to Outer Boundary")
 
 	void ArrayMenu(void)
 	{
@@ -2643,57 +2654,83 @@ module LeditMacros
 
 	void RegisterLeditMacros(void)
 	{
-		LMacro_Register("Align_Selection", "UndoableAlignSelection");
 #if LEDIT_LEGACY_MENU
-		LMacro_Register("Array_By_Ring_Set_Distance", "UndoableCreateRingArrayBySpacing");
-		LMacro_Register("Array_By_Ring_Set_Rad", "UndoableCreateRingArrayByAngle");
-		LMacro_Register("Array_By_Offset_One_Dimension", "UndoableCreateLinearArrayByOffset");
-		LMacro_Register("Array_By_Edge_Distance_One_Dimension", "UndoableCreateLinearArrayByEdgeSpacing");
-		LMacro_Register("Array_In_Object_By_Distance_Hexagon", "UndoableFillShapeWithHexagonalArray");
-		LMacro_Register("Array_In_Object_By_Ring", "UndoableFillShapeWithConcentricRings");
-		LMacro_Register("Rotate_Objects_By_Point", "UndoableRotateSelectionAboutPoint");
-		LMacro_Register("Mirror_Objects_By_Point_And_Rad", "UndoableMirrorSelectionAcrossLine");
-		LMacro_Register("Diffusion_Selected_Object_By_Offset", "UndoableCopySelectionByRadialOffset");
-		LMacro_Register("Diffusion_Selected_Object_By_Radius", "UndoableCopySelectionToRadius");
-		LMacro_Register("Draw_Polygon_By_Edge_Length", "UndoableDrawRegularPolygonBySideLength");
-		LMacro_Register("Draw_Polygon_By_Radius", "UndoableDrawRegularPolygonByCircumradius");
+		LMacro_Register("Align_Selection", "UndoableAlignSelection");
 		LMacro_Register("Approximate_Circle", "UndoableConvertSelectionToCircles");
 		LMacro_Register("Approximate_Circle_Sample", "UndoableConvertSelectionToCirclesLegacy");
-		LMacro_Register("Modify_Selected_Object_Union_Size", "UndoableSetSelectedCircleRadii");
-		LMacro_Register("Modify_Selected_Object_Offset", "UndoableOffsetSelectedCircleRadii");
-		LMacro_Register("Scale_Selected_Object_By_Object_Center", "UndoableScaleSelectionAroundObjectCenters");
-		LMacro_Register("Scale_Selected_Object_Set_Center", "UndoableScaleSelectionAroundPoint");
-		LMacro_Register("Inspect_Object_Distance_From_Origin", "InspectObjectDistanceFromOrigin");
-		LMacro_Register("Find_Small_Shapes", "FindSmallShapes");
-		LMacro_Register("Find_Small_Corners", "FindSmallCorners");
-#else
-		LMacro_Register("Create_Array", "ArrayMenu");
-		LMacro_Register("Transform_Selection", "TransformMenu");
-		LMacro_Register("Draw_Regular_Polygon", "RegularPolygonMenu");
-		LMacro_Register("Approximate_Circle", "UndoableConvertSelectionToCircles");
-		LMacro_Register("Scale_Selection", "ScaleSelectionMenu");
-		LMacro_Register("Edit_Circle_Radius", "RadiusMenu");
-		LMacro_Register("Inspect_Layout", "InspectionMenu");
-#endif
-		LMacro_Register("Draw_Ellipse", "UndoableDrawEllipsePolygon");
-		LMacro_Register("Draw_Circle_At_Shape_Center", "UndoableDrawCircleAtSelectionCenter");
-		LMacro_Register("Conversion_To_Polygon", "UndoableConvertCirclesToRegularPolygons");
-		LMacro_Register("Extend_Rounded_Hexagon", "UndoableExtendRoundedHexagon");
-		LMacro_Register("Conversion_To_Rounded_Hexagon", "UndoableConvertCirclesToRoundedHexagons");
-		LMacro_Register("Export_Polygon_Points", "ExportPolygonPoints");
-		LMacro_Register("Round_Selected_Corners", "UndoableRoundSelectedCorners");
-		LMacro_Register("Modify_Delete_Duplicates", "UndoableDeleteDuplicateObjects");
-		LMacro_Register("Modify_Delete_Objects_By_Type", "UndoableDeleteSelectedObjectsByShape");
-		LMacro_Register("Route_Circle", "UndoablePlaceCirclesAlongPolygon");
-		LMacro_Register("Undo_Last_Macro", "UndoLastMacro");
-		LMacro_Register("Cell_Hierarchy", "CellHierarchyTools");
+		LMacro_Register("Array_By_Edge_Distance_One_Dimension", "UndoableCreateLinearArrayByEdgeSpacing");
+		LMacro_Register("Array_By_Offset_One_Dimension", "UndoableCreateLinearArrayByOffset");
+		LMacro_Register("Array_By_Ring_Set_Distance", "UndoableCreateRingArrayBySpacing");
+		LMacro_Register("Array_By_Ring_Set_Rad", "UndoableCreateRingArrayByAngle");
+		LMacro_Register("Array_In_Object_By_Distance_Hexagon", "UndoableFillShapeWithHexagonalArray");
+		LMacro_Register("Array_In_Object_By_Ring", "UndoableFillShapeWithConcentricRings");
+		LMacro_Register("Batch_Cell_Bias", "BatchCellBias");
 		LMacro_Register("Build_AH_Quarter", "BuildAHQuarter");
 		LMacro_Register("Build_P2_BAR", "BuildP2Bar");
-		LMacro_Register("Round_P2_BAR_Corners", "UndoableRoundP2BarCorners");
-		LMacro_Register("Draw_Tangent_Ring", "UndoableDrawTangentRing");
-		LMacro_Register("Select_Boundary_Circles", "SelectBoundaryCircles");
-		LMacro_Register("Draw_Regular_Boundary", "UndoableDrawRegularBoundary");
+		LMacro_Register("Cell_Hierarchy", "CellHierarchyTools");
+		LMacro_Register("Clear_All_Shape_Properties", "ClearAllShapeProperties");
+		LMacro_Register("Conversion_To_Polygon", "UndoableConvertCirclesToRegularPolygons");
+		LMacro_Register("Conversion_To_Rounded_Hexagon", "UndoableConvertCirclesToRoundedHexagons");
+		LMacro_Register("Diffusion_Selected_Object_By_Offset", "UndoableCopySelectionByRadialOffset");
+		LMacro_Register("Diffusion_Selected_Object_By_Radius", "UndoableCopySelectionToRadius");
 		LMacro_Register("Draw_Arbitrary_Circle_Boundary", "UndoableDrawArbitraryCircleBoundary");
+		LMacro_Register("Draw_Circle_At_Shape_Center", "UndoableDrawCircleAtSelectionCenter");
+		LMacro_Register("Draw_Ellipse", "UndoableDrawEllipsePolygon");
+		LMacro_Register("Draw_Polygon_By_Edge_Length", "UndoableDrawRegularPolygonBySideLength");
+		LMacro_Register("Draw_Polygon_By_Radius", "UndoableDrawRegularPolygonByCircumradius");
+		LMacro_Register("Draw_Regular_Boundary", "UndoableDrawRegularBoundary");
+		LMacro_Register("Draw_Tangent_Ring", "UndoableDrawTangentRing");
+		LMacro_Register("Export_Polygon_Points", "ExportPolygonPoints");
+		LMacro_Register("Extend_Rounded_Hexagon", "UndoableExtendRoundedHexagon");
+		LMacro_Register("Find_Small_Corners", "FindSmallCorners");
+		LMacro_Register("Find_Small_Shapes", "FindSmallShapes");
+		LMacro_Register("Inspect_Object_Distance_From_Origin", "InspectObjectDistanceFromOrigin");
+		LMacro_Register("Mirror_Objects_By_Point_And_Rad", "UndoableMirrorSelectionAcrossLine");
+		LMacro_Register("Modify_Delete_Duplicates", "UndoableDeleteDuplicateObjects");
+		LMacro_Register("Modify_Delete_Objects_By_Type", "UndoableDeleteSelectedObjectsByShape");
+		LMacro_Register("Modify_Selected_Object_Offset", "UndoableOffsetSelectedCircleRadii");
+		LMacro_Register("Modify_Selected_Object_Union_Size", "UndoableSetSelectedCircleRadii");
+		LMacro_Register("Rotate_Objects_By_Point", "UndoableRotateSelectionAboutPoint");
+		LMacro_Register("Round_P2_BAR_Corners", "UndoableRoundP2BarCorners");
+		LMacro_Register("Round_Selected_Corners", "UndoableRoundSelectedCorners");
+		LMacro_Register("Route_Circle", "UndoablePlaceCirclesAlongPolygon");
+		LMacro_Register("Scale_Selected_Object_By_Object_Center", "UndoableScaleSelectionAroundObjectCenters");
+		LMacro_Register("Scale_Selected_Object_Set_Center", "UndoableScaleSelectionAroundPoint");
+		LMacro_Register("Select_Boundary_Circles", "SelectBoundaryCircles");
+		LMacro_Register("Snap_To_Outer_Boundary", "UndoableSnapShapesToOuterBoundary");
+		LMacro_Register("Undo_Last_Macro", "UndoLastMacro");
+#else
+		LMacro_Register("Align_Selection", "UndoableAlignSelection");
+		LMacro_Register("Approximate_Circle", "UndoableConvertSelectionToCircles");
+		LMacro_Register("Batch_Cell_Bias", "BatchCellBias");
+		LMacro_Register("Build_AH_Quarter", "BuildAHQuarter");
+		LMacro_Register("Build_P2_BAR", "BuildP2Bar");
+		LMacro_Register("Cell_Hierarchy", "CellHierarchyTools");
+		LMacro_Register("Clear_All_Shape_Properties", "ClearAllShapeProperties");
+		LMacro_Register("Conversion_To_Polygon", "UndoableConvertCirclesToRegularPolygons");
+		LMacro_Register("Conversion_To_Rounded_Hexagon", "UndoableConvertCirclesToRoundedHexagons");
+		LMacro_Register("Create_Array", "ArrayMenu");
+		LMacro_Register("Draw_Arbitrary_Circle_Boundary", "UndoableDrawArbitraryCircleBoundary");
+		LMacro_Register("Draw_Circle_At_Shape_Center", "UndoableDrawCircleAtSelectionCenter");
+		LMacro_Register("Draw_Ellipse", "UndoableDrawEllipsePolygon");
+		LMacro_Register("Draw_Regular_Boundary", "UndoableDrawRegularBoundary");
+		LMacro_Register("Draw_Regular_Polygon", "RegularPolygonMenu");
+		LMacro_Register("Draw_Tangent_Ring", "UndoableDrawTangentRing");
+		LMacro_Register("Edit_Circle_Radius", "RadiusMenu");
+		LMacro_Register("Export_Polygon_Points", "ExportPolygonPoints");
+		LMacro_Register("Extend_Rounded_Hexagon", "UndoableExtendRoundedHexagon");
+		LMacro_Register("Inspect_Layout", "InspectionMenu");
+		LMacro_Register("Modify_Delete_Duplicates", "UndoableDeleteDuplicateObjects");
+		LMacro_Register("Modify_Delete_Objects_By_Type", "UndoableDeleteSelectedObjectsByShape");
+		LMacro_Register("Round_P2_BAR_Corners", "UndoableRoundP2BarCorners");
+		LMacro_Register("Round_Selected_Corners", "UndoableRoundSelectedCorners");
+		LMacro_Register("Route_Circle", "UndoablePlaceCirclesAlongPolygon");
+		LMacro_Register("Scale_Selection", "ScaleSelectionMenu");
+		LMacro_Register("Select_Boundary_Circles", "SelectBoundaryCircles");
+		LMacro_Register("Snap_To_Outer_Boundary", "UndoableSnapShapesToOuterBoundary");
+		LMacro_Register("Transform_Selection", "TransformMenu");
+		LMacro_Register("Undo_Last_Macro", "UndoLastMacro");
+#endif
 	}
 } /* End of LeditMacros. */
 

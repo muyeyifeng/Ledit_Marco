@@ -1312,11 +1312,16 @@ static LayoutOutline *ResolveFilletInput(LObject source, LayoutOutline *input,
     return *inferred ? recovered : input;
 }
 
-RoundedPolygonResult CreateRoundedPolygon(LCell cell, LLayer layer, LObject source,
-                                          double radius, double minStep,
-                                          LObject *createdObject, double *appliedRadius)
+RoundedPolygonResult CreateRoundedPolygonStepped(LCell cell, LLayer layer, LObject source,
+                                                 const double *radii, int tierCount, double minStep,
+                                                 LObject *createdObject, double *usedRadius,
+                                                 int *usedTier, double *appliedRadius)
 {
     *createdObject = NULL;
+    if (usedRadius != NULL)
+        *usedRadius = 0;
+    if (usedTier != NULL)
+        *usedTier = 0;
     *appliedRadius = 0;
     LayoutOutline input = {0};
     LayoutOutline output = {0};
@@ -1337,30 +1342,57 @@ RoundedPolygonResult CreateRoundedPolygon(LCell cell, LLayer layer, LObject sour
         unsigned int inputHash = plainPolygon ? FilletOutlineHash(&input, 1) : 0;
         const LayoutOutline *rounded = &output;
         LayoutOutline *base = &input;
+        LayoutOutline *chosenBase = base;
+        int tier;
         if (plainPolygon)
             base = ResolveFilletInput(source, &input, &sourceContour, inputHash, step, &inferred);
 
-        if (circle)
+        for (tier = 0; tier < tierCount; tier++)
         {
-            rounded = &input;
-            /* The source circle has constant curvature; avoid a quadratic
-               scan over its uniformly spaced chords. */
-            valid = radius > 0 && LCircle_GetRadius(source) >= radius &&
-                    ValidateRoundedOutline(&input, minStep, 1);
-        }
-        else
-        {
-            *appliedRadius = RoundCircularCrescent(base, &output, radius, minStep, step);
-            valid = *appliedRadius >= radius && RollingFit(&output, radius, step);
-            if (!valid)
+            double radius = radii[tier];
+            double tierApplied = 0;
+            LayoutOutline *attemptBase = base;
+            output.count = 0;
+            output.twiceArcArea = 0;
+            if (circle)
             {
-                *appliedRadius = 0;
-                valid = RoundFilletContour(base, &output, radius, minStep, step, appliedRadius);
-                if (!valid && inferred)
+                rounded = &input;
+                /* The source circle has constant curvature; avoid a quadratic
+                   scan over its uniformly spaced chords. */
+                valid = radius > 0 && LCircle_GetRadius(source) >= radius &&
+                        ValidateRoundedOutline(&input, minStep, 1);
+            }
+            else
+            {
+                rounded = &output;
+                tierApplied = RoundCircularCrescent(attemptBase, &output, radius, minStep, step);
+                valid = tierApplied >= radius && RollingFit(&output, radius, step);
+                if (!valid)
                 {
-                    base = &input;
-                    valid = RoundFilletContour(base, &output, radius, minStep, step, appliedRadius);
+                    tierApplied = 0;
+                    output.count = 0;
+                    output.twiceArcArea = 0;
+                    valid = RoundFilletContour(attemptBase, &output, radius, minStep, step, &tierApplied);
+                    if (!valid && inferred)
+                    {
+                        attemptBase = &input;
+                        tierApplied = 0;
+                        output.count = 0;
+                        output.twiceArcArea = 0;
+                        valid = RoundFilletContour(attemptBase, &output, radius, minStep, step, &tierApplied);
+                    }
                 }
+            }
+
+            if (valid)
+            {
+                chosenBase = attemptBase;
+                *appliedRadius = tierApplied;
+                if (usedRadius != NULL)
+                    *usedRadius = radius;
+                if (usedTier != NULL)
+                    *usedTier = tier;
+                break;
             }
         }
 
@@ -1372,13 +1404,105 @@ RoundedPolygonResult CreateRoundedPolygon(LCell cell, LLayer layer, LObject sour
             *createdObject = WriteRoundedOutline(cell, layer, rounded);
             result = *createdObject != NULL ? RoundCreated : RoundWriteFailed;
             if (*createdObject != NULL && !circle)
-                SaveFilletSource(*createdObject, base, rounded);
+                SaveFilletSource(*createdObject, chosenBase, rounded);
         }
     }
     FreeLayoutOutline(&sourceContour);
     FreeLayoutOutline(&output);
     FreeLayoutOutline(&input);
     return result;
+}
+
+RoundedPolygonResult CreateRoundedPolygon(LCell cell, LLayer layer, LObject source,
+                                          double radius, double minStep,
+                                          LObject *createdObject, double *appliedRadius)
+{
+    return CreateRoundedPolygonStepped(cell, layer, source, &radius, 1, minStep,
+                                       createdObject, NULL, NULL, appliedRadius);
+}
+
+#define ROUND_DEFAULT_TIERS 5
+#define ROUND_MAX_TIERS 100
+
+static int RoundIsBlankText(const char *s)
+{
+    if (!s)
+        return 1;
+    while (*s)
+    {
+        if (*s != ' ' && *s != '\t' && *s != '\r' && *s != '\n')
+            return 0;
+        s++;
+    }
+    return 1;
+}
+
+static int RoundParsePositiveDouble(const char *text, double maxValue, double *out)
+{
+    char *end = NULL;
+    double v;
+    if (!text)
+        return 0;
+    while (*text == ' ' || *text == '\t')
+        text++;
+    if (*text == '\0')
+        return 0;
+    v = strtod(text, &end);
+    if (end == text)
+        return 0;
+    while (*end == ' ' || *end == '\t')
+        end++;
+    if (*end != '\0' || !isfinite(v) || v <= 0 || v > maxValue)
+        return 0;
+    *out = v;
+    return 1;
+}
+
+static int RoundParseTierCount(const char *text, int *outTiers)
+{
+    char *end = NULL;
+    long v;
+    if (RoundIsBlankText(text))
+    {
+        *outTiers = ROUND_DEFAULT_TIERS;
+        return 1;
+    }
+    while (*text == ' ' || *text == '\t')
+        text++;
+    v = strtol(text, &end, 10);
+    if (end == text)
+        return 0;
+    while (*end == ' ' || *end == '\t')
+        end++;
+    if (*end != '\0' || v < 1 || v > ROUND_MAX_TIERS)
+        return 0;
+    *outTiers = (int)v;
+    return 1;
+}
+
+static int BuildFilletRadiusTiers(double targetDbu, int hasMin, double minDbu, int tiers,
+                                  double *outRadii, int maxOut)
+{
+    int count = 0, i;
+    if (targetDbu <= 0 || maxOut <= 0)
+        return 0;
+    if (!hasMin || tiers <= 1 || fabs(targetDbu - minDbu) < 1e-9)
+    {
+        outRadii[0] = targetDbu;
+        return 1;
+    }
+    if (tiers > maxOut)
+        tiers = maxOut;
+    for (i = 0; i < tiers; i++)
+    {
+        double r = (i == tiers - 1) ? minDbu : targetDbu - (targetDbu - minDbu) * (double)i / (double)(tiers - 1);
+        if (r <= 0)
+            continue;
+        if (count > 0 && fabs(r - outRadii[count - 1]) < 1e-9)
+            continue;
+        outRadii[count++] = r;
+    }
+    return count;
 }
 
 double RoundedMinimumPointSpacing(LFile file)
@@ -1396,19 +1520,38 @@ void RoundSelectedCorners(void)
         return;
     }
 
-    LDialogItem input[] = {{"Corner radius (um)", "0.5"}};
-    if (!LDialog_MultiLineInputBox("Round corners - select result, report crescent radius (10 nm)", input, 1))
+    LDialogItem input[3] = {
+        {"Target radius (um, required)", "0.5"},
+        {"Min radius (um, optional)", ""},
+        {"Fallback tiers (default 5)", "5"}
+    };
+    if (!LDialog_MultiLineInputBox("Round corners - target or stepped fallback (10 nm)", input, 3))
         return;
 
-    char *end;
-    double microns = strtod(input[0].value, &end);
-    while (*end == ' ' || *end == '\t')
-        end++;
     LFile file = LCell_GetFile(cell);
-    if (*end != '\0' || !isfinite(microns) || microns <= 0 ||
-        microns > LFile_IntUtoMicrons(file, WORLD_MAX))
+    double maxMicrons = LFile_IntUtoMicrons(file, WORLD_MAX);
+    double targetMicrons = 0, minMicrons = 0;
+    int hasMin = !RoundIsBlankText(input[1].value);
+    int tiers = ROUND_DEFAULT_TIERS;
+    if (!RoundParsePositiveDouble(input[0].value, maxMicrons, &targetMicrons))
     {
-        LDialog_AlertBox("Enter a positive corner radius within the design coordinate range.");
+        LDialog_AlertBox("Enter a positive target corner radius within the design coordinate range.");
+        return;
+    }
+    if (hasMin && (!RoundParsePositiveDouble(input[1].value, maxMicrons, &minMicrons) ||
+                   minMicrons > targetMicrons))
+    {
+        LDialog_AlertBox("Enter a positive minimum radius no larger than the target radius, or leave it blank.");
+        return;
+    }
+    if (!RoundParseTierCount(input[2].value, &tiers))
+    {
+        LDialog_AlertBox("Enter an integer fallback tier count between 1 and 100, or leave it blank for 5.");
+        return;
+    }
+    if (hasMin && minMicrons < targetMicrons && tiers < 2)
+    {
+        LDialog_AlertBox("Enter at least 2 fallback tiers when minimum radius is smaller than target radius.");
         return;
     }
 
@@ -1416,13 +1559,22 @@ void RoundSelectedCorners(void)
     if (!ChooseOutputLayer(cell, 1, &output))
         return;
 
-    double radius = LFile_MicronsToIntU(file, microns);
+    double targetDbu = LFile_MicronsToIntU(file, targetMicrons);
+    double minDbu = hasMin ? LFile_MicronsToIntU(file, minMicrons) : targetDbu;
     double minStep = RoundedMinimumPointSpacing(file);
-    if (radius <= 0)
+    if (targetDbu <= 0 || minDbu <= 0)
     {
         LDialog_AlertBox("Corner radius is below the design grid resolution.");
         return;
     }
+    double radii[ROUND_MAX_TIERS];
+    int tierCount = BuildFilletRadiusTiers(targetDbu, hasMin, minDbu, tiers, radii, ROUND_MAX_TIERS);
+    if (tierCount <= 0)
+    {
+        LDialog_AlertBox("Could not build valid corner radius tiers.");
+        return;
+    }
+
     int selectionCount = 0;
     LSelection item;
     for (item = selection; item != NULL; item = LSelection_GetNext(item))
@@ -1441,7 +1593,9 @@ void RoundSelectedCorners(void)
 
     int counts[RoundResultCount] = {0};
     int crescentCount = 0;
+    int fallbackCount = 0;
     double minCrescentRadius = HUGE_VAL, maxCrescentRadius = 0;
+    double minUsedRadius = HUGE_VAL, maxUsedRadius = 0;
     for (i = 0; i < selectionCount; i++)
     {
         LObject object = objects[i];
@@ -1454,18 +1608,30 @@ void RoundSelectedCorners(void)
         LLayer layer = ResolveObjectOutputLayer(cell, &output, object);
         if (layer == NULL)
             continue;
-        double applied = 0;
+        double applied = 0, usedRadius = 0;
+        int usedTier = 0;
         LObject created = NULL;
-        RoundedPolygonResult result = CreateRoundedPolygon(cell, layer, object, radius, minStep,
-                                                            &created, &applied);
+        RoundedPolygonResult result = CreateRoundedPolygonStepped(cell, layer, object, radii, tierCount,
+                                                                  minStep, &created, &usedRadius,
+                                                                  &usedTier, &applied);
         if (created != NULL)
             objects[counts[RoundCreated]] = created;
         counts[result]++;
-        if (applied > 0 && (result == RoundCreated || result == RoundSameGeometry))
+        if (result == RoundCreated || result == RoundSameGeometry)
         {
-            crescentCount++;
-            minCrescentRadius = fmin(minCrescentRadius, applied);
-            maxCrescentRadius = fmax(maxCrescentRadius, applied);
+            if (usedRadius > 0)
+            {
+                minUsedRadius = fmin(minUsedRadius, usedRadius);
+                maxUsedRadius = fmax(maxUsedRadius, usedRadius);
+            }
+            if (usedTier > 0)
+                fallbackCount++;
+            if (applied > 0)
+            {
+                crescentCount++;
+                minCrescentRadius = fmin(minCrescentRadius, applied);
+                maxCrescentRadius = fmax(maxCrescentRadius, applied);
+            }
         }
     }
 
@@ -1483,32 +1649,54 @@ void RoundSelectedCorners(void)
     LDisplay_Refresh();
     ReportSkippedOutputLayers(&output);
 
+    double unit = LFile_IntUtoMicrons(file, 1);
+    char fallbackReport[180] = "";
+    if (fallbackCount > 0 && minUsedRadius <= maxUsedRadius)
+    {
+        if (maxUsedRadius == minUsedRadius)
+            snprintf(fallbackReport, sizeof(fallbackReport),
+                     "\nFallback radius (um): target %.6g -> applied %.6g (%d shape(s), %d tiers)",
+                     targetMicrons, maxUsedRadius * unit, fallbackCount, tierCount);
+        else
+            snprintf(fallbackReport, sizeof(fallbackReport),
+                     "\nFallback radius (um): target %.6g -> applied %.6g to %.6g (%d fallback, %d tiers)",
+                     targetMicrons, minUsedRadius * unit, maxUsedRadius * unit, fallbackCount, tierCount);
+    }
+
     char crescentReport[160] = "";
     if (crescentCount > 0)
     {
-        double unit = LFile_IntUtoMicrons(file, 1);
         if (crescentCount == 1 || maxCrescentRadius == minCrescentRadius)
             snprintf(crescentReport, sizeof(crescentReport),
                      "\nTip radius (um): requested %.6g, applied %.6g",
-                     microns, maxCrescentRadius * unit);
+                     targetMicrons, maxCrescentRadius * unit);
         else
             snprintf(crescentReport, sizeof(crescentReport),
                      "\nTip radius (um): requested %.6g, applied %.6g to %.6g",
-                     microns, minCrescentRadius * unit, maxCrescentRadius * unit);
+                     targetMicrons, minCrescentRadius * unit, maxCrescentRadius * unit);
     }
 
-    if (crescentCount || counts[RoundUnreadable] || counts[RoundUnfit] ||
+    if (fallbackCount || crescentCount || counts[RoundUnreadable] || counts[RoundUnfit] ||
         counts[RoundWriteFailed] || counts[RoundSameGeometry] || selectedResults < counts[RoundCreated])
     {
-        char message[512];
+        char unfitLine[120];
+        char message[640];
+        if (tierCount > 1)
+            snprintf(unfitLine, sizeof(unfitLine),
+                     "Cannot fit radius (%.6g..%.6g um) at 10 nm spacing: %d",
+                     minMicrons, targetMicrons, counts[RoundUnfit]);
+        else
+            snprintf(unfitLine, sizeof(unfitLine),
+                     "Cannot fit requested radius at 10 nm spacing: %d",
+                     counts[RoundUnfit]);
         snprintf(message, sizeof(message),
                  "Rounded polygons created: %d (selected: %d)\n"
                  "Unsupported or unreadable outlines: %d\n"
-                 "Cannot fit requested radius at 10 nm spacing: %d\n"
+                 "%s\n"
                  "L-Edit could not write polygon: %d\n"
-                 "Geometry unchanged at requested radius: %d%s",
-                 counts[RoundCreated], selectedResults, counts[RoundUnreadable], counts[RoundUnfit],
-                 counts[RoundWriteFailed], counts[RoundSameGeometry], crescentReport);
+                 "Geometry unchanged at requested radius: %d%s%s",
+                 counts[RoundCreated], selectedResults, counts[RoundUnreadable], unfitLine,
+                 counts[RoundWriteFailed], counts[RoundSameGeometry], fallbackReport, crescentReport);
         LDialog_AlertBox(message);
     }
 }

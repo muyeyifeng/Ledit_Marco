@@ -120,15 +120,17 @@ int SnapCircleRouteCenter(LFile file, LObject polygon, DPoint center, CircleRout
         return 1;
     }
 
-    /* Snap toward the side that keeps the entire circle clear of the boundary. */
+    /* Snap toward the side that keeps the entire circle clear of the boundary.
+       Search the 3x3 integer grid neighborhood around round(center) so exact-integer
+       edges and arc-discretization sagitta never miss valid tangent placements. */
     double best = HUGE_VAL;
-    int x, y;
-    for (x = 0; x < 2; x++)
+    double bx = round(center.x), by = round(center.y);
+    int dx, dy;
+    for (dx = -1; dx <= 1; dx++)
     {
-        for (y = 0; y < 2; y++)
+        for (dy = -1; dy <= 1; dy++)
         {
-            DPoint snapped = OutlinePoint(x ? ceil(center.x) : floor(center.x),
-                                          y ? ceil(center.y) : floor(center.y));
+            DPoint snapped = OutlinePoint(bx + dx, by + dy);
             double movement = OutlineDistance(center, snapped);
             if (movement >= best || fabs(snapped.x) + radius > WORLD_MAX ||
                 fabs(snapped.y) + radius > WORLD_MAX)

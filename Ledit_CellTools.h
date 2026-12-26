@@ -196,12 +196,14 @@ static int ExcludedDepthName(const char *name)
     return strstr(upper, "AKM") || strstr(upper, "LOGO") || strstr(upper, "ID");
 }
 
-static int PlanDepthNames(LFile file, CellGraph *g)
+static int PlanDepthNamesEx(LFile file, CellGraph *g, int replaceLeading)
 {
     int count = 0, i, j;
     for (i = 0; i < g->count; i++)
     {
         CellNode *p = &g->nodes[i];
+        const char *base;
+        int len;
         if (ExcludedDepthName(p->name) || LCell_GetFile(p->cell) != file ||
             LCell_GetLock(p->cell) || LCell_IsFromTdbLib(p->cell) ||
             LCell_IsTCell(p->cell) || LCell_IsGenerator(p->cell))
@@ -209,8 +211,32 @@ static int PlanDepthNames(LFile file, CellGraph *g)
         p->tagged = ReadDepthName(p->cell, &p->oldTag);
         if (!p->tagged && LEntity_PropertyExists((LEntity)p->cell, DEPTH_NAME_PROPERTY) != LPropertyNotFound)
             return -1;
-        const char *base = p->tagged && !strcmp(p->oldTag.assigned, p->name) ? p->oldTag.base : p->name;
-        int len = snprintf(p->target, sizeof(p->target), "%d_%s", p->depth, base);
+        if (replaceLeading)
+        {
+            const char *rest = p->name;
+            while (*rest >= '0' && *rest <= '9')
+                rest++;
+            if (rest > p->name && *rest == '_' && rest[1] != '\0')
+            {
+                base = rest + 1;
+                len = snprintf(p->target, sizeof(p->target), "%d_%s", p->depth, base);
+            }
+            else if (rest > p->name && *rest != '\0' && *rest != '_')
+            {
+                base = rest;
+                len = snprintf(p->target, sizeof(p->target), "%d%s", p->depth, base);
+            }
+            else
+            {
+                base = p->name;
+                len = snprintf(p->target, sizeof(p->target), "%d_%s", p->depth, base);
+            }
+        }
+        else
+        {
+            base = p->tagged && !strcmp(p->oldTag.assigned, p->name) ? p->oldTag.base : p->name;
+            len = snprintf(p->target, sizeof(p->target), "%d_%s", p->depth, base);
+        }
         if (len < 0 || len >= MAX_CELL_NAME)
             return -1;
         if (!strcmp(p->target, p->name))
@@ -226,6 +252,11 @@ static int PlanDepthNames(LFile file, CellGraph *g)
         count++;
     }
     return count;
+}
+
+static int PlanDepthNames(LFile file, CellGraph *g)
+{
+    return PlanDepthNamesEx(file, g, 0);
 }
 
 static int ApplyDepthNames(LFile file, CellGraph *g)
@@ -270,14 +301,14 @@ static int ApplyDepthNames(LFile file, CellGraph *g)
     return failed ? -1 : 0;
 }
 
-static void RenameByCellDepth(LFile file, CellGraph *g)
+static void RenameByCellDepth(LFile file, CellGraph *g, int replaceLeading)
 {
     if (g->unresolved || !ComputeCellDepths(g))
     {
         LDialog_AlertBox("Unresolved references or cyclic hierarchy. No cells renamed.");
         return;
     }
-    int count = PlanDepthNames(file, g);
+    int count = PlanDepthNamesEx(file, g, replaceLeading);
     if (count <= 0)
     {
         LDialog_AlertBox(count < 0 ? "Name conflict, invalid metadata or name too long. No changes." :
@@ -320,9 +351,13 @@ void CellHierarchyTools(void)
     LCell current = LCell_GetVisible();
     if (!current)
         return;
-    const char *options[] = {"Find parent cells", "Preview depth prefixes and rename"};
-    int mode = LDialog_PickList("Cell hierarchy", options, 2, 0);
-    if (mode < 0 || mode > 1)
+    const char *options[] = {
+        "Find parent cells",
+        "Rename by depth: replace leading number (5_Base -> 0_Base)",
+        "Rename by depth: prepend prefix (5_Base -> 0_5_Base)"
+    };
+    int mode = LDialog_PickList("Cell hierarchy", options, 3, 0);
+    if (mode < 0 || mode > 2)
         return;
     LFile file = LCell_GetFile(current);
     CellGraph g = {0};
@@ -335,7 +370,7 @@ void CellHierarchyTools(void)
         BrowseCellParents(&g, CellIndex(&g, current));
     }
     else
-        RenameByCellDepth(file, &g);
+        RenameByCellDepth(file, &g, mode == 1);
     free(g.nodes);
     free(g.links);
 }
