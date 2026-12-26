@@ -69,8 +69,12 @@ int AHOperation(AHBuild *b, AHSet *a, LBooleanOperation op, LCoord amount, AHSet
     return ok;
 }
 
-int AHCollect(AHBuild *b, LCell source, LLayer layer, AHSet *set, LTransform_Ex99 *path, int depth)
+/* Optional end markers preserve the direct geometry of each placement
+   (including individual array members) before boolean union. */
+int AHCollectGroups(AHBuild *b, LCell source, LLayer layer, AHSet *set,
+                    LTransform_Ex99 *path, int depth, AHSet *ends)
 {
+    int start=set->n;
     LObject o;
     LInstance inst;
     if (!source || depth>=32 || source==b->cells[AHWork]) return 0;
@@ -92,6 +96,7 @@ int AHCollect(AHBuild *b, LCell source, LLayer layer, AHSet *set, LTransform_Ex9
             if (!ok) return 0;
         }
     }
+    if (ends && set->n>start && !AHAdd(ends,set->v[set->n-1])) return 0;
     for (inst=LInstance_GetList(source);inst;inst=LInstance_GetNext(inst)) {
         LPoint count=LInstance_GetRepeatCount(inst), delta=LInstance_GetDelta(inst);
         int i,j;
@@ -99,10 +104,15 @@ int AHCollect(AHBuild *b, LCell source, LLayer layer, AHSet *set, LTransform_Ex9
             path[depth]=LInstance_GetTransform_Ex99(inst);
             path[depth].translation.x+=i*delta.x;
             path[depth].translation.y+=j*delta.y;
-            if (!AHCollect(b,LInstance_GetCell(inst),layer,set,path,depth+1)) return 0;
+            if (!AHCollectGroups(b,LInstance_GetCell(inst),layer,set,path,depth+1,ends)) return 0;
         }
     }
     return 1;
+}
+
+int AHCollect(AHBuild *b, LCell source, LLayer layer, AHSet *set, LTransform_Ex99 *path, int depth)
+{
+    return AHCollectGroups(b,source,layer,set,path,depth,NULL);
 }
 
 int AHReadMask(AHBuild *b, LCell source, LLayer layer, AHSet *set)
@@ -120,7 +130,7 @@ int AHContour(AHSet *set, LayoutOutline *shape)
 
 /* Positive inside, negative outside. A center outside by less than the
    construction radius still contributes to the edge array. */
-double AHClearance(LayoutOutline *shape, double x, double y)
+double AHClearance(const LayoutOutline *shape, double x, double y)
 {
     int i, j, inside = 0;
     double best = HUGE_VAL;
@@ -136,6 +146,116 @@ double AHClearance(LayoutOutline *shape, double x, double y)
     return inside ? sqrt(best) : -sqrt(best);
 }
 
+/* A thin two-tip remnant may have both contacts beyond the sampled
+   support search. Solve equal distances to the two complete edge chains. */
+DPoint AHChainFoot(const LayoutOutline *s,int first,int stop,DPoint c,int *edge)
+{
+    double best=HUGE_VAL;
+    DPoint foot=c;
+    int i;
+    for(i=first;i!=stop;i=(i+1)%s->count) {
+        DPoint p=RollingNearest(c,s->points[i],s->points[(i+1)%s->count]);
+        double d=OutlineDistance(p,c);
+        if(d<best) {best=d;foot=p;*edge=i;}
+    }
+    return foot;
+}
+
+int AHThinContact(const LayoutOutline *s,int tip,int opposite,double r,
+                  DPoint seed,AHCandidate *cut)
+{
+    DPoint c=seed,p,q;
+    int i,in=0,out=0;
+    /* On asymmetric crescents a box-based seed can lie outside the cut.
+       Start between the two local supports before solving for tangency. */
+    for(i=0;i<3;i++) {
+        p=AHChainFoot(s,opposite,tip,c,&in);
+        q=AHChainFoot(s,tip,opposite,c,&out);
+        c=OutlinePoint((p.x+q.x)/2,(p.y+q.y)/2);
+    }
+    for(i=0;i<24;i++) {
+        p=AHChainFoot(s,opposite,tip,c,&in);
+        q=AHChainFoot(s,tip,opposite,c,&out);
+        double a=OutlineDistance(c,p),b=OutlineDistance(c,q);
+        if(fabs(a-r)<0.005 && fabs(b-r)<0.005) break;
+        if(a<0.01 || b<0.01) return 0;
+        DPoint u=OutlinePoint((c.x-p.x)/a,(c.y-p.y)/a);
+        DPoint v=OutlinePoint((c.x-q.x)/b,(c.y-q.y)/b);
+        double det=OutlineCross(u,v);
+        if(fabs(det)<1e-7) return 0;
+        c.x+=((r-a)*v.y-(r-b)*u.y)/det;
+        c.y+=((r-b)*u.x-(r-a)*v.x)/det;
+        if(OutlineDistance(seed,c)>OutlineDistance(s->points[tip],s->points[opposite])) return 0;
+    }
+    if(i==24 || AHClearance(s,c.x,c.y)<r-0.01) return 0;
+    cut->start=AHContactIndex(s,in,p);
+    cut->end=AHContactIndex(s,out,q);
+    if(in>=tip) cut->start-=s->count;
+    if(out<tip) cut->end+=s->count;
+    cut->from=p;cut->to=q;
+    cut->arc.center=c;
+    cut->arc.startAngle=atan2(p.y-c.y,p.x-c.x);
+    cut->arc.sweep=OutlineSignedSweep(cut->arc.startAngle,atan2(q.y-c.y,q.x-c.x),RollingOrientation(s)>0);
+    return fabs(cut->arc.sweep)<=M_PI && fabs(cut->arc.sweep)>0.01;
+}
+
+int AHThinFillets(const LayoutOutline *s,const double *radii,double step,
+                  LayoutOutline *out,int *fits)
+{
+    int i,j,k,t,tip[2],n=0;
+    double sign=RollingOrientation(s),loX=s->points[0].x,hiX=loX,loY=s->points[0].y,hiY=loY;
+    DPoint mid={0};
+    for(i=0;i<s->count;i++) {
+        DPoint p=s->points[i];
+        loX=fmin(loX,p.x);hiX=fmax(hiX,p.x);
+        loY=fmin(loY,p.y);hiY=fmax(hiY,p.y);
+        double turn=sign*FilletTurnAt(s,i);
+        if(fabs(turn)<M_PI/4) continue;
+        if(turn<0 || n==2) return 0;
+        tip[n++]=i;
+    }
+    if(n!=2) return 0;
+    mid=OutlinePoint((loX+hiX)/2,(loY+hiY)/2);
+    for(t=0;t<AHTierCount;t++) {
+        double r=radii[t];
+        if((t && r==radii[t-1]) || 2*r>fmin(hiX-loX,hiY-loY) || OutlineArea(s)<M_PI*r*r) continue;
+        AHCandidate cuts[2]={0};
+        for(k=0;k<2;k++) {
+            DPoint p=s->points[tip[k]];
+            for(i=0;i<4;i++) {
+                double f=0.45-0.1*i;
+                DPoint seed=OutlinePoint(mid.x+f*(p.x-mid.x),mid.y+f*(p.y-mid.y));
+                if(AHThinContact(s,tip[k],tip[1-k],r,seed,&cuts[k])) break;
+            }
+            if(i==4) break;
+        }
+        if(k<2 || !AHJoinFits(cuts,cuts+1,0,step+2) ||
+           !AHJoinFits(cuts+1,cuts,s->count,step+2)) continue;
+        out->count=0;out->twiceArcArea=0;
+        for(k=0;k<2;k++) {
+            AHCandidate *c=&cuts[k],*d=&cuts[1-k];
+            if(!OutlineAppendArc(out,c->arc.center,r,c->arc.startAngle,c->arc.sweep,0,0.5,1)) return -1;
+            for(j=(int)floor(c->end)+1;j<d->start+k*s->count;j++) {
+                DPoint p=s->points[j%s->count];
+                if(OutlineDistance(p,c->to)<step+2 || OutlineDistance(p,d->from)<step+2) continue;
+                if(!OutlineAppend(out,p)) return -1;
+            }
+        }
+        out->twiceArcArea=0;
+        if(!ValidateRoundedOutline(out,step,0) || RollingOrientation(out)!=sign ||
+           !RollingFit(out,r,step+sqrt(2.0))) continue;
+        /* Snapping must not grow the hole beyond the actual cut. */
+        for(i=0;i<out->count;i++) {
+            DPoint a=out->points[i],b=out->points[(i+1)%out->count];
+            if(AHClearance(s,a.x,a.y)<-1 || AHClearance(s,(a.x+b.x)/2,(a.y+b.y)/2)<-1) break;
+        }
+        if(i<out->count) continue;
+        fits[t]+=2;
+        return 1;
+    }
+    return 0;
+}
+
 LPoint AHSite(AHBuild *b, int i, int j)
 {
     return LPoint_Set(b->origin.x + (long)round(i*b->pitch/2),
@@ -148,47 +268,73 @@ int AHEnd(AHBuild *b, int j)
     return (int)fmin(b->width-(j%2),b->diagonal-j);
 }
 
-/* Half-pitch indices have the same parity as their row. Choose the largest
-   vertical cap compatible with all rows below the diagonal transition.
-   For each cap the diagonal intercept is limited by every narrower row. */
-int AHProfile(AHBuild *b, int nx, int ny)
+/* Distance from the symmetry point to the first DRIE edge on a ray. */
+double AHProfileRay(AHBuild *b,DPoint ray)
 {
-    int *ends=malloc((ny+1)*sizeof(int));
-    int j,i,w,best=0;
-    if (!ends) return 0;
-    for (j=0;j<=ny;j++) {
-        for (i=nx-((nx-j)&1);i>=0;i-=2) {
-            LPoint p=AHSite(b,i,j);
-            double x=b->origin.x+(p.x-b->origin.x)/b->scale;
-            double y=b->origin.y+(p.y-b->origin.y)/b->scale;
-            if (AHClearance(&b->die,x,y)*b->scale>=b->radius) break;
-        }
-        if (i<0) break;
-        ends[j]=i;
+    int i;
+    double best=HUGE_VAL;
+    DPoint origin=OutlinePoint(b->origin.x,b->origin.y);
+    for(i=0;i<b->die.count;i++) {
+        DPoint p=b->die.points[i],v=OutlineSubtract(b->die.points[(i+1)%b->die.count],p);
+        DPoint delta=OutlineSubtract(p,origin);
+        double det=OutlineCross(ray,v);
+        if(fabs(det)<1e-10) continue;
+        double t=OutlineCross(delta,v)/det,u=OutlineCross(delta,ray)/det;
+        if(t>0 && u>=-1e-9 && u<=1+1e-9 && t<best) best=t;
     }
-    /* A short last row must not force the entire vertical edge inward.
-       Score all heights. Beyond row k-w the lost half-pitches occur in
-       pairs (0,2,2,4,4,...), whose sum is floor(m*m/2). */
-    int last=j-1;
-    if (last>=3) for (w=4;w<=ends[0];w+=2) {
-        int limit=INT_MAX;
-        for (j=0;j<=last;j++) {
-            if (ends[j]<w-j%2 && ends[j]+j<limit) limit=ends[j]+j;
-            int k=(int)fmin(limit,w+j-1);
-            k-=k%2;
-            if (j<3 || k-w<1 || k-j<2) continue;
-            int m=j-(k-w);
-            int score=(j+1)*(w+1)-(j+1)/2-(m/2)*(m-m/2)*2;
-            if (score>best) {
-                best=score;
-                b->rows=j;
-                b->width=w;
-                b->diagonal=k;
+    return best;
+}
+
+/* Fit the three P2 faces to the scaled DRIE, allowing signed errors on
+   both sides. The real inset and outside clearance remain hard limits. */
+int AHProfile(AHBuild *b,int nx,int ny,double inner,double outer)
+{
+    enum {samples=91};
+    double target[samples],dx[samples],dy[samples],ds[samples],base[samples];
+    double h=b->pitch*sqrt(3.0)/2,offset=b->radius+inner,best=HUGE_VAL;
+    int i,w,j,k;
+    for(i=0;i<samples;i++) {
+        double angle=i*M_PI/(2*(samples-1));
+        DPoint ray=OutlinePoint(cos(angle),sin(angle));
+        target[i]=AHProfileRay(b,ray)*b->scale;
+        if(!isfinite(target[i])) return 0;
+        dx[i]=1/fmax(1e-10,ray.x);
+        dy[i]=1/fmax(1e-10,ray.y);
+        ds[i]=2/(sqrt(3.0)*ray.x+ray.y);
+    }
+    int width=2*(int)round((target[0]-offset)/b->pitch);
+    int rows=(int)round((target[samples-1]-offset)/h);
+    for(w=(int)fmax(4,width-4);w<=nx && w<=width+4;w+=2) {
+        for(j=(int)fmax(3,rows-2);j<=ny && j<=rows+2;j++) {
+            for(i=0;i<samples;i++)
+                base[i]=fmin((w*b->pitch/2+offset)*dx[i],(j*h+offset)*dy[i]);
+            for(k=w+j-1-(w+j-1)%2;k>w && k-j>=2;k-=2) {
+                double slope=k*h/2+offset,err=0,bias=0;
+                for(i=0;i<samples;i++) {
+                    double diff=fmin(base[i],slope*ds[i])-target[i];
+                    err+=diff*diff;
+                    if(err>=best) break;
+                    bias+=diff;
+                }
+                if(i<samples) continue;
+                /* Favor balanced overhang and inset. The bridge arcs recede
+                   from the flat support lines between neighboring holes. */
+                bias-=samples*0.08*b->pitch;
+                err+=3*bias*bias/samples;
+                if(err>=best) continue;
+                /* Test the outermost lattice sites against the unscaled
+                   inset before accepting a larger candidate. */
+                for(i=0;i<=j;i++) {
+                    LPoint p=AHSite(b,(int)fmin(w-i%2,k-i),i);
+                    if(AHClearance(&b->limit,p.x,p.y)<offset+outer) break;
+                }
+                if(i<=j) continue;
+                best=err;
+                b->rows=j;b->width=w;b->diagonal=k;
             }
         }
     }
-    free(ends);
-    return best>0;
+    return best<HUGE_VAL;
 }
 
 /* Each bridge is the center of a helper in Draw_Regular_Boundary.
@@ -330,6 +476,8 @@ int AHFilletFragment(AHBuild *b, int part, AHSet *flap, LObject *object)
                           masks,count,radii,b->step,&output,b->fits);
     if (!status) {
         status=AHRecoverFillets(&input,radii,b->step,&output,b->fits);
+        if (!status && part!=AHP2)
+            status=AHThinFillets(&input,radii,b->step,&output,b->fits);
         if (status==1) b->recovered++;
     }
     if (status==1) {
@@ -458,7 +606,7 @@ int AHRun(AHBuild *b, LCell drie, LLayer layer, LCell flap, LCoord inset, LCoord
         !AHContour(&b->clip,&b->limit) ||
         !AHAdd(&b->quarter,LBox_New(b->cells[AHWork],b->guide,b->origin.x,b->origin.y,r.x1,r.y1))) goto done;
     *error="Cannot fit the three edges or P2 bridges. Check scale, pitch, gap and radius.";
-    if (!AHProfile(b,nx,ny) || !AHBoundary(b,&p2,inner,outer) ||
+    if (!AHProfile(b,nx,ny,inner,outer) || !AHBoundary(b,&p2,inner,outer) ||
         !AHClone(&b->outside,&p2) || !AHOperation(b,&b->outside,LBoolOp_GROW,outer,NULL) ||
         !AHContour(&b->outside,&b->exclusion)) goto done;
     *error="P2 plus outer clearance exceeds inset DRIE. Reduce scale or inset.";

@@ -28,7 +28,7 @@ with tempfile.TemporaryDirectory() as tmp:
                        f"DEFINE_UNDOABLE_MACRO({func}," in body or func in
                        ("BuildAHQuarter", "BuildP2Bar", "CellHierarchyTools", "FindSmallShapes", "FindSmallCorners", "ExportPolygonPoints")), (label, func)
                 commands.append(label)
-        assert len(commands) == (39 if legacy else 25), commands
+        assert len(commands) == (41 if legacy else 27), commands
         flags = (["/nologo","/std:c11","/wd4819","/Zs",f"/DLEDIT_LEGACY_MENU={legacy}","/I"]
                  if msvc else ["-std=gnu11","-include","stdint.h","-c",f"-DLEDIT_LEGACY_MENU={legacy}","-I"])
         for module in modules:

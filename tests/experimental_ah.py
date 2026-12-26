@@ -171,7 +171,61 @@ src += ah[ah.index('int AHFinish'):ah.index('int AHRun')].replace(
     'if (d < -b->radius) continue;',
     'if (d < -b->radius) continue; if (d<0) outside++;')
 src += r"""
+"""
+src += (root/'Ledit_ExtendHex.h').read_text().split('void ExtendRoundedHexagon')[0]+'\n#endif\n'
+src += r"""
+void CheckThin(int reverse,int height) {
+    LayoutOutline s={0},out={0};
+    double radii[5];
+    int fits[5]={0};
+    AHFilletRadii(4000,1850,radii);
+    double r=6000,half=acos(1-height/r);
+    for(int j=0;j<=80;j++) {
+        double angle=M_PI/2+reverse*(2*j/80.-1)*half;
+        DPoint p=OutlineArcPoint(OutlinePoint(0,height-r),r,angle);
+        assert(OutlineAppend(&s,OutlinePoint(round(p.x),round(p.y))));
+    }
+    int ok=AHThinFillets(&s,radii,10,&out,fits);
+    assert(ok==(height>3700));
+    if(ok) assert(fits[4]==2 && RollingFit(&out,1850,10+sqrt(2.)));
+    FreeLayoutOutline(&s); FreeLayoutOutline(&out);
+}
+
+void CheckExtend(void) {
+    for(int dir=-1;dir<=1;dir+=2) for(int k=0;k<6;k++) {
+        LayoutOutline s={0},out={0};
+        for(int i=0;i<6;i++) {
+            DPoint c=OutlineArcPoint(OutlinePoint(0,0),3400/sqrt(3.0),dir*(i+.5)*M_PI/3);
+            for(int j=0;j<=34;j++) {
+                DPoint v=OutlineArcPoint(c,4000,dir*(i+j/34.)*M_PI/3);
+                assert(OutlineAppend(&s,OutlinePoint(round(v.x),round(v.y))));
+            }
+        }
+        DPoint pick=OutlineArcPoint(OutlinePoint(0,0),5700,k*M_PI/3);
+        assert(ExtendHexSide(&s,pick,1850,10,&out));
+        assert(AHClearance(&out,pick.x,pick.y)>2800);
+        assert(OutlineArea(&out)>OutlineArea(&s));
+        /* All twelve placements share one click at (0,0). Even an
+           off-axis click must give exactly the same translated outline. */
+        DPoint offset=OutlineArcPoint(OutlinePoint(0,0),-30000,k*M_PI/3+dir*0.42);
+        offset.x=round(offset.x);offset.y=round(offset.y);
+        for(int j=0;j<s.count;j++) {
+            s.points[j].x+=offset.x;s.points[j].y+=offset.y;
+        }
+        LayoutOutline batch={0};
+        assert(ExtendHexSide(&s,OutlinePoint(0,0),1850,10,&batch));
+        assert(batch.count==out.count);
+        for(int j=0;j<out.count;j++) {
+            assert(batch.points[j].x==out.points[j].x+offset.x);
+            assert(batch.points[j].y==out.points[j].y+offset.y);
+        }
+        FreeLayoutOutline(&batch);
+        FreeLayoutOutline(&out); FreeLayoutOutline(&s);
+    }
+}
+
 int main(int argc,char **argv) {
+    CheckExtend(); CheckThin(1,3800); CheckThin(-1,3800); CheckThin(1,3600);
     CheckCuts();
     if(argc>1) {
         LayoutOutline s={0},out={0},mask={0};
@@ -213,7 +267,7 @@ int main(int argc,char **argv) {
     for(int scale=70;scale<=80;scale+=10) {
         AHSet set={0};
         b.scale=scale/100.;
-        assert(AHProfile(&b,35,21));
+        assert(AHProfile(&b,35,21,3900,2300));
         assert(b.diagonal>b.width && b.diagonal<b.rows+b.width);
         assert(AHBoundary(&b,&set,3900,2300));
         fprintf(stderr,"rows %d width %d diag %d area %.0f\n",b.rows,b.width,b.diagonal,OutlineArea(&boundary));
@@ -222,7 +276,7 @@ int main(int argc,char **argv) {
         int n=0;
         for(int j=0;j<=b.rows;j++) for(int i=j%2;i<=AHEnd(&b,j);i+=2) {
             LPoint p=AHSite(&b,i,j);
-            assert(AHClearance(&b.die,p.x/b.scale,p.y/b.scale)*b.scale>=b.radius);
+            assert(AHClearance(&b.limit,p.x,p.y)>=b.radius+6200);
             assert(AHClearance(&boundary,p.x,p.y)>b.radius);
             n++;
         }
@@ -307,6 +361,9 @@ with tempfile.TemporaryDirectory() as temp:
             assert {k for _,_,_,k in gaps}=={1,2,3}
             assert min(gaps)[0]>=2297  # DBU and arc sampling tolerance
             p2=translate(resize(p,xfact=.001,yfact=.001,origin=(0,0)),(x0+x1)/2,(y0+y1)/2)
+            goal=resize(die,xfact=scale/100,yfact=scale/100,origin=((x0+x1)/2,(y0+y1)/2))
+            assert goal.difference(p2).area>0 and p2.difference(goal).area>0
+            assert abs((p2.area/die.area)**0.5-scale/100)<0.015
             assert die.buffer(-2.8).contains(p2.buffer(2.3))
             flap=cells.get(f'1_AH_Flap_0_{scale//10}_15_8_NEW')
             if flap:

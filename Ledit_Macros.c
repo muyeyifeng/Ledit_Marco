@@ -912,9 +912,10 @@ module LeditMacros
 		if (!ChoosePlacementOutput(cell, &output))
 			return;
 
-		LDialogItem Dialog_Items[3] = {{byEdgeSpacing ? "Array Edge Distance(um)" : "Array Center Distance(um)", "1"},
+		LDialogItem Dialog_Items[3] = {{"", "1"},
 		                               {"Array Number", "2"},
 		                               {"Array Dimension deg (0-360)", "0"}};
+		strcpy(Dialog_Items[0].prompt, byEdgeSpacing ? "Array Edge Distance(um)" : "Array Center Distance(um)");
 		const char *title = byEdgeSpacing ? "Array By Edge Distance One Dimension" : "Array By Offset One Dimension";
 		if (!LDialog_MultiLineInputBox(title, Dialog_Items, 3))
 			return;
@@ -1077,8 +1078,9 @@ module LeditMacros
 			return;
 
 		LDialogItem Dialog_Items[3] = {{"Edge Number (>=3)", "3"},
-		                               {bySideLength ? "Side length (um)" : "Radius (Outer, um)", "1"},
+		                               {"", "1"},
 		                               {"Rota Deg (0-360)", "0"}};
+		strcpy(Dialog_Items[1].prompt, bySideLength ? "Side length (um)" : "Radius (Outer, um)");
 		const char *title = bySideLength ? "Draw regular polygon by side length" : "Draw Polygon By Radius";
 		if (!LDialog_MultiLineInputBox(title, Dialog_Items, 3))
 			return;
@@ -1612,7 +1614,8 @@ module LeditMacros
 	static void ModifySelectedCircleRadii(int isOffset)
 	{
 		LCell cell = LCell_GetVisible();
-		LDialogItem Dialog_Items[1] = {{isOffset ? "Radius change (um, signed)" : "Target radius (um)", "0"}};
+		LDialogItem Dialog_Items[1] = {{"", "0"}};
+		strcpy(Dialog_Items[0].prompt, isOffset ? "Radius change (um, signed)" : "Target radius (um)");
 		if (!LDialog_MultiLineInputBox("Edit selected objects", Dialog_Items, 1))
 			return;
 
@@ -2532,6 +2535,7 @@ module LeditMacros
 	   and CreateBoundaryHelperLayer defined above. */
 #include "Ledit_ExperimentalAH.h"
 #include "Ledit_P2Bar.h"
+#include "Ledit_ExtendHex.h"
 
 	/* ======================================================================
 	 * Undoable wrappers, menus, and macro registration
@@ -2555,8 +2559,10 @@ module LeditMacros
 	DEFINE_UNDOABLE_MACRO(UndoableConvertSelectionToCircles, ConvertSelectionToCircles, "Convert to Circles")
 	DEFINE_UNDOABLE_MACRO(UndoableConvertSelectionToCirclesLegacy, ConvertSelectionToCirclesLegacy, "Convert to Circles")
 	DEFINE_UNDOABLE_MACRO(UndoableConvertCirclesToRegularPolygons, ConvertCirclesToRegularPolygons, "Convert to Regular Polygons")
+	DEFINE_UNDOABLE_MACRO(UndoableExtendRoundedHexagon, ExtendRoundedHexagon, "Extend Rounded Hexagon")
 	DEFINE_UNDOABLE_MACRO(UndoableConvertCirclesToRoundedHexagons, ConvertCirclesToRoundedHexagons, "Convert to Rounded Hexagons")
 	DEFINE_UNDOABLE_MACRO(UndoableRoundSelectedCorners, RoundSelectedCorners, "Round Selected Corners")
+	DEFINE_UNDOABLE_MACRO(UndoableRoundP2BarCorners, RoundP2BarCorners, "Round P2 BAR Corners")
 	DEFINE_UNDOABLE_MACRO(UndoableSetSelectedCircleRadii, SetSelectedCircleRadii, "Set Circle Radii")
 	DEFINE_UNDOABLE_MACRO(UndoableOffsetSelectedCircleRadii, OffsetSelectedCircleRadii, "Offset Circle Radii")
 	DEFINE_UNDOABLE_MACRO(UndoableDeleteDuplicateObjects, DeleteDuplicateObjects, "Delete Duplicates")
@@ -2672,6 +2678,7 @@ module LeditMacros
 		LMacro_Register("Draw_Ellipse", "UndoableDrawEllipsePolygon");
 		LMacro_Register("Draw_Circle_At_Shape_Center", "UndoableDrawCircleAtSelectionCenter");
 		LMacro_Register("Conversion_To_Polygon", "UndoableConvertCirclesToRegularPolygons");
+		LMacro_Register("Extend_Rounded_Hexagon", "UndoableExtendRoundedHexagon");
 		LMacro_Register("Conversion_To_Rounded_Hexagon", "UndoableConvertCirclesToRoundedHexagons");
 		LMacro_Register("Export_Polygon_Points", "ExportPolygonPoints");
 		LMacro_Register("Round_Selected_Corners", "UndoableRoundSelectedCorners");
@@ -2682,6 +2689,7 @@ module LeditMacros
 		LMacro_Register("Cell_Hierarchy", "CellHierarchyTools");
 		LMacro_Register("Build_AH_Quarter", "BuildAHQuarter");
 		LMacro_Register("Build_P2_BAR", "BuildP2Bar");
+		LMacro_Register("Round_P2_BAR_Corners", "UndoableRoundP2BarCorners");
 		LMacro_Register("Draw_Tangent_Ring", "UndoableDrawTangentRing");
 		LMacro_Register("Select_Boundary_Circles", "SelectBoundaryCircles");
 		LMacro_Register("Draw_Regular_Boundary", "UndoableDrawRegularBoundary");
